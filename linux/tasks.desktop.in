@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Tasks
+GenericName=Task Manager
+Comment=Manage tasks, schedules, horizons, goals, and structured projects
+Exec=@TASKS_LAUNCHER_EXEC@
+Icon=@TASKS_ICON@
+Terminal=false
+Categories=Office;ProjectManagement;Utility;
+StartupNotify=true
+StartupWMClass=com.asodya.tasks

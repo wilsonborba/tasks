@@ -1,0 +1,1401 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:asodya_ui/asodya_ui.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tasks/app.dart';
+import 'package:tasks/core/api_envelope.dart';
+import 'package:tasks/core/settings.dart';
+import 'package:tasks/core/version_info.dart';
+import 'package:tasks/dal/local/preferences_adapter.dart';
+import 'package:tasks/dal/local/secure_session_storage.dart';
+import 'package:tasks/domain/models/auth_models.dart';
+import 'package:tasks/domain/models/draft_models.dart';
+import 'package:tasks/domain/models/planning_models.dart';
+import 'package:tasks/domain/models/schedule_models.dart';
+import 'package:tasks/domain/models/task_models.dart';
+import 'package:tasks/domain/models/workspace_models.dart';
+import 'package:tasks/domain/repositories/tasks_repository.dart';
+import 'package:tasks/presentation/frontend/components/tasks_common_widgets.dart';
+import 'package:tasks/presentation/frontend/widgets/onboarding/tasks_native_onboarding_view.dart';
+import 'package:tasks/presentation/frontend/widgets/public/tasks_downloads_view.dart';
+import 'package:tasks/presentation/frontend/widgets/public/tasks_home_view.dart';
+import 'package:tasks/presentation/frontend/widgets/workspace/ai_drafts_view.dart';
+import 'package:tasks/presentation/frontend/widgets/workspace/goals_roles_view.dart';
+import 'package:tasks/presentation/frontend/widgets/workspace/public_share_sheet.dart';
+import 'package:tasks/presentation/frontend/widgets/workspace/recurrence_builder_sheet.dart';
+import 'package:tasks/presentation/frontend/widgets/workspace/task_detail_inspector.dart';
+import 'package:tasks/presentation/frontend/widgets/workspace/tasks_horizon_list_view.dart';
+import 'package:tasks/presentation/frontend/widgets/workspace/tasks_kanban_view.dart';
+
+// Valid 1x1 transparent PNG bytes to avoid NetworkImage HTTP errors in tests.
+final Uint8List _transparentPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+);
+
+final AppVersionInfo _testVersion = AppVersionInfo(
+  appName: 'tasks',
+  version: '0.1.0',
+  buildNumber: '1',
+  packageName: 'tasks',
+  deployedAt: DateTime.parse('2026-12-27T03:54:59+07:00'),
+);
+
+TaskSummary _task(
+  String id, {
+  String title = 'Ship Tasks v3',
+  String? parentTaskId,
+  TaskStatus status = TaskStatus.todo,
+  TaskKind kind = TaskKind.todo,
+  String? projectId,
+  String? listId,
+  String visibility = 'private',
+  int revision = 1,
+}) {
+  return TaskSummary(
+    id: id,
+    workspaceId: 'ws-personal',
+    projectId: projectId,
+    listId: listId,
+    parentTaskId: parentTaskId,
+    title: title,
+    ownerAppId: 'tasks',
+    createdViaAppId: 'tasks',
+    actor: const Actor(actorType: ActorType.human, actorId: 'user-uuid-42'),
+    taskKind: kind,
+    status: status,
+    priority: 2,
+    isImportant: false,
+    position: 0,
+    visibility: visibility,
+    revision: revision,
+    hasBody: true,
+    createdAt: '2026-12-27T00:00:00Z',
+    updatedAt: '2026-12-27T00:00:00Z',
+  );
+}
+
+class _StubAuthRepo implements AuthRepository {
+  _StubAuthRepo({
+    this.session,
+    this.exchangeOk = true,
+    this.legalAccepted = true,
+  });
+
+  AuthSessionUser? session;
+  bool exchangeOk;
+  bool legalAccepted;
+  final List<String> acceptedDocs = <String>[];
+
+  @override
+  Future<AuthSessionUser?> checkSession() async => session;
+
+  @override
+  Future<UserProfile> getUserProfile() async => UserProfile(user: session!);
+
+  @override
+  Future<bool> exchangeWebToken(String token) async {
+    if (exchangeOk && token == 'valid-token-99') {
+      session ??= const AuthSessionUser(
+        userUuidId: 'user-uuid-42',
+        email: 'wilson@asodya.com',
+        firstName: 'Wilson',
+        accessLevel: 1,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  PendingNativeHandoff prepareNativeHandoff() => PendingNativeHandoff(
+        handoffId: 'handoff-1',
+        secretBase64Url: 'secret-1',
+        challengeBase64Url: 'challenge-1',
+        matchCode: 'W7K2',
+        startedAt: DateTime.utc(2026, 12, 27),
+      );
+
+  @override
+  Future<NativeHandoffResult> finishNativeHandoff(
+    PendingNativeHandoff handoff,
+  ) async {
+    session = const AuthSessionUser(
+      userUuidId: 'user-uuid-42',
+      email: 'wilson@asodya.com',
+      firstName: 'Wilson',
+      accessLevel: 3,
+    );
+    return const NativeHandoffResult(
+      status: NativeHandoffStatus.success,
+      message: 'Signed in from Bangkok, Thailand',
+    );
+  }
+
+  @override
+  Future<void> logout() async {
+    session = null;
+  }
+
+  @override
+  String buildAvatarUrl(String userUuidId) =>
+      'https://api.asodya.com/user/avatar/v1/$userUuidId';
+
+  @override
+  Future<LegalConsentState> getLegalStatus() async => LegalConsentState(
+        documents: <String, LegalDocumentStatus>{
+          'terms_of_service': LegalDocumentStatus(
+            documentType: 'terms_of_service',
+            accepted: legalAccepted || acceptedDocs.contains('terms_of_service'),
+            currentVersion: '2026-12-01',
+          ),
+          'privacy_policy': LegalDocumentStatus(
+            documentType: 'privacy_policy',
+            accepted: legalAccepted || acceptedDocs.contains('privacy_policy'),
+            currentVersion: '2026-12-01',
+          ),
+        },
+      );
+
+  @override
+  Future<LegalDocumentStatus> acceptLegalDocument(String documentType) async {
+    acceptedDocs.add(documentType);
+    return LegalDocumentStatus(
+      documentType: documentType,
+      accepted: true,
+      version: '2026-12-01',
+      acceptedAt: '2026-12-27T00:00:00Z',
+      currentVersion: '2026-12-01',
+    );
+  }
+
+  @override
+  Future<PlatformDownloadCatalog> loadDownloadCatalog() async {
+    return PlatformDownloadCatalog(
+      entries: <DownloadPlatform, PlatformReleaseLookup>{
+        DownloadPlatform.linux: PlatformReleaseLookup(
+          platform: DownloadPlatform.linux,
+          status: ReleaseLookupStatus.available,
+          asset: ReleaseAssetMetadata(
+            platform: DownloadPlatform.linux,
+            version: '0.1.0',
+            filename: 'tasks-linux-x64-0.1.0.tar.gz',
+            sizeBytes: 18454938,
+            sha256:
+                '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+            downloadUrl: Uri.parse(
+              'https://api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz',
+            ),
+            installCommand: 'curl -fsSL https://tasks.asodya.com/install.sh | bash',
+          ),
+        ),
+        DownloadPlatform.macos: PlatformReleaseLookup(
+          platform: DownloadPlatform.macos,
+          status: ReleaseLookupStatus.available,
+          asset: ReleaseAssetMetadata(
+            platform: DownloadPlatform.macos,
+            version: '0.1.0',
+            filename: 'tasks-macos-0.1.0.dmg',
+            sizeBytes: 24117248,
+            sha256:
+                'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+            downloadUrl: Uri.parse(
+              'https://api.asodya.com/apps/tasks/v1/downloads/macos/installer.dmg',
+            ),
+          ),
+        ),
+        DownloadPlatform.android: PlatformReleaseLookup(
+          platform: DownloadPlatform.android,
+          status: ReleaseLookupStatus.available,
+          asset: ReleaseAssetMetadata(
+            platform: DownloadPlatform.android,
+            version: '0.1.0',
+            filename: 'tasks-android-0.1.0.apk',
+            sizeBytes: 15728640,
+            sha256:
+                'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+            downloadUrl: Uri.parse(
+              'https://api.asodya.com/apps/tasks/v1/downloads/android/apk',
+            ),
+          ),
+        ),
+        DownloadPlatform.ios: const PlatformReleaseLookup(
+          platform: DownloadPlatform.ios,
+          status: ReleaseLookupStatus.unavailable,
+        ),
+      },
+      releasesPageUri:
+          Uri.parse('https://github.com/wilsonborba/tasks/releases'),
+    );
+  }
+}
+
+class _StubWorkspacesRepo implements WorkspacesRepository {
+  final List<Workspace> workspaces = <Workspace>[
+    const Workspace(
+      id: 'ws-personal',
+      slug: 'personal',
+      name: 'Personal',
+      kind: WorkspaceKind.personal,
+      ownerAppId: 'tasks',
+      ownerUserUuidId: 'user-uuid-42',
+      allowTasksAppWrites: true,
+      allowPublicTaskSharing: true,
+      visibility: 'private',
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:00:00Z',
+    ),
+    const Workspace(
+      id: 'ws-annotations',
+      slug: 'annotations',
+      name: 'Annotations',
+      kind: WorkspaceKind.app,
+      ownerAppId: 'annotations',
+      allowTasksAppWrites: true,
+      allowPublicTaskSharing: true,
+      visibility: 'private',
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:00:00Z',
+    ),
+  ];
+
+  final List<Project> projects = <Project>[
+    const Project(
+      id: 'proj-1',
+      workspaceId: 'ws-personal',
+      name: 'Core Platform',
+      keyPrefix: 'CORE',
+      visibility: 'private',
+      position: 0,
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:00:00Z',
+    ),
+  ];
+
+  final List<TaskList> lists = <TaskList>[
+    const TaskList(
+      id: 'list-1',
+      workspaceId: 'ws-personal',
+      name: 'Inbox',
+      visibility: 'private',
+      position: 0,
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:00:00Z',
+    ),
+  ];
+
+  @override
+  Future<List<Workspace>> listWorkspaces() async => workspaces;
+
+  @override
+  Future<Workspace> createWorkspace(CreateWorkspaceRequest request) async {
+    final Workspace created = Workspace(
+      id: 'ws-${workspaces.length + 1}',
+      slug: request.name.toLowerCase(),
+      name: request.name,
+      kind: request.kind ?? WorkspaceKind.team,
+      ownerAppId: request.ownerAppId ?? 'tasks',
+      allowTasksAppWrites: true,
+      allowPublicTaskSharing: true,
+      visibility: 'private',
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:00:00Z',
+    );
+    workspaces.add(created);
+    return created;
+  }
+
+  @override
+  Future<Workspace> updateWorkspace(
+    String workspaceId,
+    UpdateWorkspaceRequest request,
+  ) async =>
+      workspaces.first;
+
+  @override
+  Future<void> deleteWorkspace(String workspaceId) async {}
+
+  @override
+  Future<List<Project>> listProjects(String workspaceId) async => projects;
+
+  @override
+  Future<Project> createProject(
+    String workspaceId,
+    CreateProjectRequest request,
+  ) async {
+    final Project p = Project(
+      id: 'proj-${projects.length + 1}',
+      workspaceId: workspaceId,
+      name: request.name,
+      keyPrefix: request.keyPrefix,
+      visibility: 'private',
+      position: projects.length,
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:00:00Z',
+    );
+    projects.add(p);
+    return p;
+  }
+
+  @override
+  Future<List<ListGroup>> listListGroups(String workspaceId) async =>
+      const <ListGroup>[];
+
+  @override
+  Future<List<TaskList>> listLists(String workspaceId) async => lists;
+
+  @override
+  Future<TaskList> createList(
+    String workspaceId,
+    CreateListRequest request,
+  ) async {
+    final TaskList l = TaskList(
+      id: 'list-${lists.length + 1}',
+      workspaceId: workspaceId,
+      name: request.name,
+      visibility: 'private',
+      position: lists.length,
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:00:00Z',
+    );
+    lists.add(l);
+    return l;
+  }
+
+  @override
+  Future<List<WorkflowFlag>> listWorkflowFlags(String workspaceId) async =>
+      const <WorkflowFlag>[];
+
+  @override
+  Future<List<Tag>> listTags(String workspaceId) async => const <Tag>[];
+}
+
+class _StubTasksRepo implements TasksRepository {
+  final List<TaskSummary> tasks = <TaskSummary>[
+    _task('t-1', title: 'Write release checklist', status: TaskStatus.todo),
+    _task(
+      't-2',
+      title: 'Build Kanban columns',
+      status: TaskStatus.inProgress,
+      kind: TaskKind.workItem,
+      projectId: 'proj-1',
+    ),
+  ];
+
+  final Map<String, List<TaskSummary>> subtasks = <String, List<TaskSummary>>{
+    't-1': <TaskSummary>[
+      _task('sub-1', title: 'Verify checksums', parentTaskId: 't-1'),
+    ],
+  };
+
+  TaskListQuery? lastQuery;
+  ScheduleSpec? savedSchedule;
+  UpdateTaskVisibilityRequest? lastVisibilityUpdate;
+  bool failPublicTask = false;
+
+  @override
+  Future<TaskPage> listUnifiedTasks([TaskListQuery? query]) async {
+    lastQuery = query;
+    if (query?.parentTaskId != null) {
+      return TaskPage(
+        items: subtasks[query!.parentTaskId!] ?? const <TaskSummary>[],
+        hasMore: false,
+      );
+    }
+    return TaskPage(items: List<TaskSummary>.from(tasks), hasMore: false);
+  }
+
+  @override
+  Future<TaskPage> listWorkspaceTasks(
+    String workspaceId, [
+    TaskListQuery? query,
+  ]) =>
+      listUnifiedTasks(query);
+
+  @override
+  Future<TaskDetail> createTask(
+    String workspaceId,
+    CreateTaskRequest request,
+  ) async {
+    final TaskSummary created = _task(
+      't-${tasks.length + 10}',
+      title: request.title,
+      parentTaskId: request.parentTaskId,
+      status: request.status ?? TaskStatus.todo,
+    );
+    if (request.parentTaskId != null) {
+      subtasks.putIfAbsent(request.parentTaskId!, () => <TaskSummary>[]).add(
+            created,
+          );
+    } else {
+      tasks.insert(0, created);
+    }
+    return TaskDetail(summary: created, description: request.description);
+  }
+
+  @override
+  Future<TaskDetail> getTask(String taskId) async {
+    final TaskSummary found = tasks.firstWhere(
+      (TaskSummary t) => t.id == taskId,
+      orElse: () => _task(taskId),
+    );
+    return TaskDetail(summary: found, description: 'Initial task notes.');
+  }
+
+  @override
+  Future<TaskDetail> updateTask(
+    String taskId,
+    UpdateTaskRequest request,
+  ) async {
+    final int idx = tasks.indexWhere((TaskSummary t) => t.id == taskId);
+    final TaskSummary existing = idx >= 0 ? tasks[idx] : _task(taskId);
+    final TaskSummary updated = _task(
+      taskId,
+      title: request.title ?? existing.title,
+      status: request.status ?? existing.status,
+      revision: existing.revision + 1,
+    );
+    if (idx >= 0) {
+      tasks[idx] = updated;
+    }
+    return TaskDetail(summary: updated);
+  }
+
+  @override
+  Future<void> deleteTask(String taskId) async {
+    tasks.removeWhere((TaskSummary t) => t.id == taskId);
+  }
+
+  @override
+  Future<TaskDetail> promoteTask(
+    String taskId, {
+    String? workspaceId,
+    PromoteTaskRequest? request,
+  }) async {
+    final TaskSummary updated = _task(
+      taskId,
+      kind: request?.targetKind ?? TaskKind.workItem,
+    );
+    return TaskDetail(summary: updated);
+  }
+
+  @override
+  Future<TaskScheduleState> getSchedule(String taskId) async =>
+      TaskScheduleState(
+        task: _task(taskId),
+        schedule: savedSchedule ?? const ScheduleSpec.none(),
+      );
+
+  @override
+  Future<TaskScheduleState> setSchedule(String taskId, ScheduleSpec spec) async {
+    savedSchedule = spec;
+    return TaskScheduleState(
+      task: _task(taskId),
+      schedule: spec,
+      nextDueAt: '2027-01-20T09:00:00+07:00',
+    );
+  }
+
+  @override
+  Future<TaskScheduleState> completeOccurrence(
+    String taskId, {
+    String? completedAt,
+  }) async =>
+      TaskScheduleState(
+        task: _task(taskId),
+        schedule: savedSchedule ?? const ScheduleSpec.none(),
+        nextDueAt: '2027-03-04T09:00:00+07:00',
+      );
+
+  @override
+  Future<List<TaskReminder>> listTaskReminders(String taskId) async =>
+      const <TaskReminder>[];
+
+  @override
+  Future<TaskReminder> createReminder({
+    required String taskId,
+    required String remindAt,
+    ReminderKind kind = ReminderKind.notification,
+  }) async =>
+      TaskReminder(
+        id: 'rem-1',
+        taskId: taskId,
+        remindAt: remindAt,
+        kind: kind,
+        status: ReminderStatus.pending,
+        createdAt: '2026-12-27T00:00:00Z',
+        updatedAt: '2026-12-27T00:00:00Z',
+      );
+
+  @override
+  Future<PublicTaskView> getPublicPreview(
+    String taskId, {
+    bool? includeDescription,
+    bool? includeSubtasks,
+  }) async =>
+      PublicTaskView(
+        publicShareId: 'pub-share-42',
+        title: 'Write release checklist',
+        status: TaskStatus.todo,
+        updatedAt: '2026-12-27T00:00:00Z',
+        description:
+            includeDescription == true ? 'Sanitized public summary.' : null,
+        subtasks: includeSubtasks == true
+            ? const <PublicSubtaskView>[
+                PublicSubtaskView(
+                  title: 'Verify checksums',
+                  status: TaskStatus.todo,
+                  isCompleted: false,
+                ),
+              ]
+            : null,
+      );
+
+  @override
+  Future<TaskVisibilityState> updateTaskVisibility(
+    String taskId,
+    UpdateTaskVisibilityRequest request,
+  ) async {
+    lastVisibilityUpdate = request;
+    final bool pub = request.visibility == 'public';
+    return TaskVisibilityState(
+      taskId: taskId,
+      visibility: pub ? 'public' : 'private',
+      publicShareId: pub ? 'pub-share-42' : null,
+      publicIncludeDescription: request.publicIncludeDescription ?? false,
+      publicIncludeSubtasks: request.publicIncludeSubtasks ?? false,
+    );
+  }
+
+  @override
+  Future<PublicTaskView> getPublicTask(String publicShareId) async {
+    if (failPublicTask || publicShareId == 'revoked-token') {
+      throw const ApiException(
+        statusCode: 404,
+        code: 'not_found',
+        text: 'Public task not found.',
+      );
+    }
+    return PublicTaskView(
+      publicShareId: publicShareId,
+      title: 'Public Launch Checklist',
+      status: TaskStatus.inProgress,
+      updatedAt: '2026-12-27T12:00:00Z',
+      dueDate: '2027-01-20',
+      priority: 3,
+      workflowFlagName: 'In Review',
+      tags: const <String>['release', 'public'],
+      description: 'Safe public overview for embedded note.',
+      subtasks: const <PublicSubtaskView>[
+        PublicSubtaskView(
+          title: 'Publish signed Linux archive',
+          status: TaskStatus.completed,
+          isCompleted: true,
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<Attachment> uploadAttachment({
+    required String taskId,
+    required String filename,
+    required Uint8List bytes,
+    String contentType = 'application/octet-stream',
+  }) async =>
+      Attachment(
+        id: 'att-1',
+        workspaceId: 'ws-personal',
+        taskId: taskId,
+        filename: filename,
+        contentType: contentType,
+        sizeBytes: bytes.length,
+        actor: const Actor(actorType: ActorType.human, actorId: 'user-uuid-42'),
+        createdAt: '2026-12-27T00:00:00Z',
+      );
+}
+
+class _StubPlanningRepo implements PlanningRepository {
+  final List<UserRole> roles = <UserRole>[
+    const UserRole(
+      id: 'role-1',
+      userUuidId: 'user-uuid-42',
+      name: 'Sportsman',
+      description: 'Weekly endurance running',
+      createdAt: '2026-12-27T00:00:00Z',
+    ),
+  ];
+
+  final List<GoalSummary> goals = <GoalSummary>[
+    const GoalSummary(
+      id: 'goal-1',
+      ownerUserUuidId: 'user-uuid-42',
+      userRoleId: 'role-1',
+      title: 'Run 600 km in 2027',
+      horizon: TaskHorizon.year,
+      horizonKey: '2027',
+      targetValue: 600,
+      currentValue: 300,
+      unit: 'km',
+      visibility: 'private',
+      hasBody: false,
+      progress: GoalProgress(
+        progressPercent: 50,
+        linkedTasksTotal: 4,
+        linkedTasksCompleted: 2,
+        childGoalsCount: 0,
+      ),
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:00:00Z',
+    ),
+  ];
+
+  @override
+  Future<List<GoalSummary>> listGoals({
+    String? workspaceId,
+    TaskHorizon? horizon,
+    String? horizonKey,
+  }) async =>
+      goals;
+
+  @override
+  Future<GoalDetail> createGoal(CreateGoalRequest request) async {
+    final GoalSummary summary = GoalSummary(
+      id: 'goal-${goals.length + 1}',
+      ownerUserUuidId: 'user-uuid-42',
+      title: request.title,
+      horizon: request.horizon,
+      horizonKey: request.horizonKey,
+      visibility: 'private',
+      hasBody: false,
+      progress: const GoalProgress(
+        progressPercent: 0,
+        linkedTasksTotal: 0,
+        linkedTasksCompleted: 0,
+        childGoalsCount: 0,
+      ),
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:00:00Z',
+    );
+    goals.add(summary);
+    return GoalDetail(summary: summary);
+  }
+
+  @override
+  Future<GoalDetail> getGoal(String goalId) async =>
+      GoalDetail(summary: goals.first);
+
+  @override
+  Future<GoalDetail> updateGoal(String goalId, UpdateGoalRequest request) async =>
+      GoalDetail(summary: goals.first);
+
+  @override
+  Future<void> deleteGoal(String goalId) async {
+    goals.removeWhere((GoalSummary g) => g.id == goalId);
+  }
+
+  @override
+  Future<GoalLink> addGoalLink({
+    required String goalId,
+    required GoalTargetType targetType,
+    required String targetId,
+  }) async =>
+      GoalLink(
+        goalId: goalId,
+        targetType: targetType,
+        targetId: targetId,
+        createdAt: '2026-12-27T00:00:00Z',
+      );
+
+  @override
+  Future<void> removeGoalLink({
+    required String goalId,
+    required GoalTargetType targetType,
+    required String targetId,
+  }) async {}
+
+  @override
+  Future<List<UserRole>> listRoles() async => roles;
+
+  @override
+  Future<UserRole> createRole({required String name, String? description}) async {
+    final UserRole created = UserRole(
+      id: 'role-${roles.length + 1}',
+      userUuidId: 'user-uuid-42',
+      name: name,
+      description: description,
+      createdAt: '2026-12-27T00:00:00Z',
+    );
+    roles.add(created);
+    return created;
+  }
+
+  @override
+  Future<UserRole> updateRole({
+    required String roleId,
+    String? name,
+    PatchValue<String> description = const PatchValue<String>.absent(),
+  }) async =>
+      roles.first;
+
+  @override
+  Future<void> deleteRole(String roleId) async {
+    roles.removeWhere((UserRole r) => r.id == roleId);
+  }
+
+  @override
+  Future<List<UserRoleBinding>> listRoleBindings() async =>
+      const <UserRoleBinding>[];
+
+  @override
+  Future<UserRoleBinding> setRoleBinding({
+    required RoleTargetType targetType,
+    required String targetId,
+    required String userRoleId,
+  }) async =>
+      UserRoleBinding(
+        userUuidId: 'user-uuid-42',
+        targetType: targetType,
+        targetId: targetId,
+        userRoleId: userRoleId,
+        createdAt: '2026-12-27T00:00:00Z',
+      );
+
+  @override
+  Future<List<RolePlanningBucket>> getPlanningByRole({
+    TaskHorizon? horizon,
+    String? horizonKey,
+  }) async =>
+      const <RolePlanningBucket>[];
+}
+
+class _StubDraftsRepo implements DraftsRepository {
+  AiDraftSummary _summary(DraftStatus status) => AiDraftSummary(
+        id: 'draft-1',
+        ownerAppId: 'annotations',
+        userUuidId: 'user-uuid-42',
+        sourceNoteId: 'note-88',
+        status: status,
+        schemaName: 'ai_draft_payload',
+        schemaVersion: 2,
+        expiresAt: '2027-01-03T00:00:00Z',
+        createdAt: '2026-12-27T00:00:00Z',
+        updatedAt: '2026-12-27T00:00:00Z',
+      );
+
+  List<DraftTaskItem> items = const <DraftTaskItem>[
+    DraftTaskItem(
+      title: 'Follow up on gateway release notes',
+      description: 'Extracted from project sync note.',
+      suggestedDueDate: '2027-01-10',
+    ),
+  ];
+
+  @override
+  Future<List<AiDraftSummary>> listDrafts({DraftStatus? status}) async =>
+      <AiDraftSummary>[_summary(DraftStatus.pendingReview)];
+
+  @override
+  Future<AiDraftDetail> getDraft(String draftId) async => AiDraftDetail(
+        summary: _summary(DraftStatus.pendingReview),
+        draftKind: 'simple_tasks',
+        modelId: 'cortex-t0',
+        sourceExcerpt: 'Need to follow up on gateway release notes by Jan 10.',
+        items: items,
+      );
+
+  @override
+  Future<AiDraftDetail> updateDraft(
+    String draftId,
+    UpdateDraftRequest request,
+  ) async {
+    if (request.items != null) {
+      items = request.items!;
+    }
+    return getDraft(draftId);
+  }
+
+  @override
+  Future<ApplyDraftResult> applyDraft(
+    String draftId, [
+    ApplyDraftRequest? request,
+  ]) async =>
+      ApplyDraftResult(
+        draft: _summary(DraftStatus.applied),
+        createdTasks: <TaskDetail>[
+          TaskDetail(summary: _task('t-from-draft', title: items.first.title)),
+        ],
+        externalLinks: const <ExternalResourceLink>[],
+      );
+
+  @override
+  Future<AiDraftSummary> discardDraft(String draftId) async =>
+      _summary(DraftStatus.discarded);
+}
+
+TasksAppContainer _buildContainer({
+  _StubAuthRepo? authRepo,
+  _StubWorkspacesRepo? workspacesRepo,
+  _StubTasksRepo? tasksRepo,
+  _StubPlanningRepo? planningRepo,
+  _StubDraftsRepo? draftsRepo,
+}) {
+  return TasksAppContainer.create(
+    settings: const AppSettings(),
+    preferencesStore: InMemoryPreferencesStore(),
+    secureStorage: InMemorySecureSessionStorage(),
+    authRepositoryOverride: authRepo ?? _StubAuthRepo(),
+    workspacesRepositoryOverride: workspacesRepo ?? _StubWorkspacesRepo(),
+    tasksRepositoryOverride: tasksRepo ?? _StubTasksRepo(),
+    planningRepositoryOverride: planningRepo ?? _StubPlanningRepo(),
+    draftsRepositoryOverride: draftsRepo ?? _StubDraftsRepo(),
+  );
+}
+
+void _setViewport(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(() {
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
+}
+
+void main() {
+  group('Web Public Portfolio (AsodyaPublicShell & AsodyaFooter)', () {
+    testWidgets('renders / Home with Tasks branding, interactive preview, Overview, Downloads, About/Contact links, and Rule 29 stamp', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(1280, 900));
+      final List<Uri> openedUris = <Uri>[];
+      final List<String> replacedPaths = <String>[];
+      final TasksAppContainer container = _buildContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          container: container,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/',
+          onOpenExternalUri: (Uri uri) async {
+            openedUris.add(uri);
+            return true;
+          },
+          replaceBrowserUrl: replacedPaths.add,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // AsodyaPublicShell + AsodyaFooter + zero "Asodya Tasks" prefix + zero redundant "Home" tab.
+      expect(find.byType(AsodyaPublicShell), findsOneWidget);
+      expect(find.byType(AsodyaFooter), findsOneWidget);
+      expect(find.text('Tasks'), findsWidgets);
+      expect(find.textContaining('Asodya Tasks'), findsNothing);
+      expect(find.text('Home'), findsNothing);
+      expect(
+        find.text('v0.1.0 \u00B7 2026-12-27 03:54:59 ICT'),
+        findsOneWidget,
+      );
+
+      // Interactive feature preview on /.
+      await tester.enterText(
+        find.byKey(InteractiveFeaturePreview.quickAddInputKey),
+        'Review portfolio showcase',
+      );
+      await tester.tap(find.byKey(InteractiveFeaturePreview.quickAddButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.text('Review portfolio showcase'), findsOneWidget);
+
+      // Navigate to /overview and verify sub-tabs & progressive simplicity story.
+      await tester.tap(
+        find.byKey(AsodyaPublicShell.navItemKey(AsodyaPublicNavDestination.overview)),
+      );
+      await tester.pumpAndSettle();
+      expect(replacedPaths.last, '/overview');
+      expect(find.text('From Daily To-Do to Full Workspace'), findsOneWidget);
+      expect(find.byKey(AsodyaPublicShell.subTabKey('workflow')), findsOneWidget);
+
+      await tester.tap(find.byKey(AsodyaPublicShell.subTabKey('workflow')));
+      await tester.pumpAndSettle();
+      expect(find.text('What, When, Who, and Why Stay Independent'), findsOneWidget);
+
+      // Navigate to /downloads and verify ReleaseDownloadsClient catalog & checksums.
+      await tester.tap(
+        find.byKey(AsodyaPublicShell.navItemKey(AsodyaPublicNavDestination.downloads)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Download Tasks for Every Device'), findsOneWidget);
+      expect(find.text('tasks-linux-x64-0.1.0.tar.gz'), findsOneWidget);
+      expect(find.text('tasks-macos-0.1.0.dmg'), findsOneWidget);
+      expect(find.text('tasks-android-0.1.0.apk'), findsOneWidget);
+      expect(find.text('Not published yet'), findsOneWidget);
+      expect(
+        find.textContaining('0123456789abcdef0123456789abcdef'),
+        findsWidgets,
+      );
+      expect(
+        find.byKey(TasksDownloadsView.platformCardKey(DownloadPlatform.linux)),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(TasksDownloadsView.refreshButtonKey));
+      await tester.pumpAndSettle();
+
+      // Verify About -> asodya.com/about and Contact -> supports.asodya.com?app=tasks.
+      await tester.tap(
+        find.byKey(AsodyaPublicShell.navItemKey(AsodyaPublicNavDestination.about)),
+      );
+      await tester.tap(
+        find.byKey(AsodyaPublicShell.navItemKey(AsodyaPublicNavDestination.contact)),
+      );
+      await tester.pumpAndSettle();
+      expect(openedUris, contains(Uri.parse('https://asodya.com/about')));
+      expect(
+        openedUris,
+        contains(Uri.parse('https://supports.asodya.com?app=tasks')),
+      );
+
+      // Clicking logo returns /.
+      await tester.tap(find.byKey(AsodyaPublicShell.brandButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TasksHomeView.primaryCtaKey), findsOneWidget);
+    });
+
+    testWidgets('/sync exchanges auth_exchange_token, clears URL token in finally, and enters workspace', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(1280, 900));
+      final List<String> replacedPaths = <String>[];
+      final TasksAppContainer container = _buildContainer(
+        authRepo: _StubAuthRepo(session: null, exchangeOk: true),
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          container: container,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/sync?auth_exchange_token=valid-token-99',
+          replaceBrowserUrl: replacedPaths.add,
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Token cleared from browser history and workspace opened.
+      expect(
+        replacedPaths.any((String p) => p.contains('auth_exchange_token')),
+        isFalse,
+      );
+      expect(replacedPaths, contains('/workspace'));
+      expect(find.byType(AsodyaWorkspaceShell), findsOneWidget);
+
+      // Failed /sync also clears auth_exchange_token from URL in finally.
+      final List<String> failedReplaced = <String>[];
+      final TasksAppContainer failedContainer = _buildContainer(
+        authRepo: _StubAuthRepo(session: null, exchangeOk: false),
+      );
+      addTearDown(failedContainer.dispose);
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('failed_sync_app'),
+          container: failedContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/sync?auth_exchange_token=expired-tok',
+          replaceBrowserUrl: failedReplaced.add,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        failedReplaced.any((String p) => p.contains('auth_exchange_token')),
+        isFalse,
+      );
+      expect(failedReplaced, contains('/sync'));
+      expect(find.text('Sign-in did not complete'), findsOneWidget);
+    });
+
+    testWidgets('/public/tasks/:token renders minimal public projection and handles revoked tasks safely', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(1280, 900));
+      final _StubTasksRepo tasksRepo = _StubTasksRepo();
+      final TasksAppContainer container = _buildContainer(tasksRepo: tasksRepo);
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          container: container,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/public/tasks/pub-share-42',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Public Shared Task'), findsOneWidget);
+      expect(find.text('Public Launch Checklist'), findsOneWidget);
+      expect(find.text('Safe public overview for embedded note.'), findsOneWidget);
+      expect(find.text('Publish signed Linux archive'), findsOneWidget);
+      expect(find.textContaining('user-uuid-42'), findsNothing);
+
+      // Revoked task renders AsodyaEmptyState cleanly.
+      final TasksAppContainer revokedContainer = _buildContainer(
+        tasksRepo: _StubTasksRepo()..failPublicTask = true,
+      );
+      addTearDown(revokedContainer.dispose);
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('revoked_public_app'),
+          container: revokedContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/public/tasks/revoked-token',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Task is private or unavailable'), findsOneWidget);
+    });
+  });
+
+  group('Native Onboarding, Legal Consent Gate & Fernet Handoff (AS3.NATIVE.01)', () {
+    testWidgets('shows AsodyaNativeOnboarding with zero marketing shell, enforces legal checkboxes, and completes Fernet handoff', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(1080, 860));
+      final List<Uri> openedUris = <Uri>[];
+      final _StubAuthRepo authRepo = _StubAuthRepo(
+        session: null,
+        legalAccepted: false,
+      );
+      final TasksAppContainer container = _buildContainer(authRepo: authRepo);
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          container: container,
+          initialVersionInfo: _testVersion,
+          isWebOverride: false,
+          platformOverride: TargetPlatform.linux,
+          onOpenExternalUri: (Uri uri) async {
+            openedUris.add(uri);
+            return true;
+          },
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Zero marketing landing shell on native.
+      expect(find.byType(AsodyaPublicShell), findsNothing);
+      expect(find.byType(AsodyaNativeOnboarding), findsOneWidget);
+      expect(
+        find.text('v0.1.0 \u00B7 2026-12-27 03:54:59 ICT'),
+        findsOneWidget,
+      );
+
+      // Skip info steps -> lands on mandatory non-skippable legal consent gate.
+      await tester.tap(find.byKey(AsodyaNativeOnboarding.skipButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.byKey(AsodyaNativeOnboarding.legalStepKey), findsOneWidget);
+
+      // Verify Privacy Policy and Terms links open canonical central URLs.
+      await tester.tap(find.byKey(AsodyaNativeOnboarding.privacyLinkKey));
+      await tester.tap(find.byKey(AsodyaNativeOnboarding.termsLinkKey));
+      await tester.pumpAndSettle();
+      expect(openedUris, contains(AsodyaUrls.privacyPolicyUri));
+      expect(openedUris, contains(AsodyaUrls.termsOfServiceUri));
+
+      // Continue remains disabled until both checkboxes are checked.
+      await tester.tap(find.byKey(AsodyaNativeOnboarding.continueButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.byKey(AsodyaNativeOnboarding.legalStepKey), findsOneWidget);
+
+      await tester.tap(find.byKey(AsodyaNativeOnboarding.privacyCheckboxKey));
+      await tester.tap(find.byKey(AsodyaNativeOnboarding.termsCheckboxKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AsodyaNativeOnboarding.continueButtonKey));
+      await tester.pumpAndSettle();
+
+      // Native Fernet app_context handoff Sign-In screen.
+      expect(
+        find.byKey(TasksNativeEntryView.nativeSignInButtonKey),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(TasksNativeEntryView.nativeSignInButtonKey));
+      await tester.pumpAndSettle();
+
+      // Verify Fernet-encrypted app_context query parameter was launched on auth.asodya.com.
+      expect(
+        openedUris.any(
+          (Uri u) =>
+              u.host == 'auth.asodya.com' &&
+              u.path == '/login' &&
+              (u.queryParameters['app_context'] ?? '').isNotEmpty,
+        ),
+        isTrue,
+      );
+      expect(find.text('W7K2'), findsOneWidget);
+
+      // Complete Sign-In exchanges handoff, syncs legal consent, and enters workspace.
+      await tester.tap(
+        find.byKey(TasksNativeEntryView.nativeCompleteHandoffKey),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AsodyaWorkspaceShell), findsOneWidget);
+      expect(authRepo.acceptedDocs, contains('terms_of_service'));
+      expect(authRepo.acceptedDocs, contains('privacy_policy'));
+    });
+  });
+
+  group('Full Multi-Platform Workspace (Horizons, Kanban, Recurrence, Goals/Roles, Public Share, AI Drafts)', () {
+    testWidgets('supports Horizons, Kanban, Recurrence custom dates, Public Share, Goals/Roles, AI Drafts, and admin gating', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(1280, 900));
+      final _StubAuthRepo authRepo = _StubAuthRepo(
+        session: const AuthSessionUser(
+          userUuidId: 'user-uuid-42',
+          email: 'admin@asodya.com',
+          firstName: 'Wilson',
+          accessLevel: 1,
+        ),
+      );
+      final _StubTasksRepo tasksRepo = _StubTasksRepo();
+      final TasksAppContainer container = _buildContainer(
+        authRepo: authRepo,
+        tasksRepo: tasksRepo,
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          container: container,
+          initialVersionInfo: _testVersion,
+          isWebOverride: false,
+          platformOverride: TargetPlatform.linux,
+          initialConsentAccepted: true,
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify workspace shell, Admin shortcut (accessLevel == 1), avatar URL, and Rule 29 stamp.
+      expect(find.byType(AsodyaWorkspaceShell), findsOneWidget);
+      expect(find.byKey(AsodyaWorkspaceShell.adminShortcutKey), findsOneWidget);
+      expect(find.byKey(AsodyaWorkspaceShell.profileShortcutKey), findsOneWidget);
+      expect(find.byKey(AsodyaWorkspaceShell.supportShortcutKey), findsOneWidget);
+      expect(
+        container.authController.avatarUrl,
+        'https://api.asodya.com/user/avatar/v1/user-uuid-42',
+      );
+      expect(
+        find.text('v0.1.0 \u00B7 2026-12-27 03:54:59 ICT'),
+        findsOneWidget,
+      );
+
+      // Quick-add a task and switch to Semester horizon filter.
+      await tester.enterText(
+        find.byKey(TasksHorizonListView.quickAddInputKey),
+        'Prepare Q1 roadmap',
+      );
+      await tester.tap(find.byKey(TasksHorizonListView.quickAddButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.text('Prepare Q1 roadmap'), findsWidgets);
+
+      await tester.tap(
+        find.byKey(TasksHorizonListView.horizonChipKey(TaskHorizon.semester)),
+      );
+      await tester.pumpAndSettle();
+      expect(container.tasksController.activeHorizon, TaskHorizon.semester);
+      expect(tasksRepo.lastQuery?.horizon, TaskHorizon.semester);
+
+      // Open desktop Task Detail Inspector secondary pane, add subtask, and configure Custom Dates recurrence.
+      await tester.tap(find.text('Write release checklist'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TaskDetailInspector.inspectorKey), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(TaskDetailInspector.subtaskInputKey),
+      );
+      await tester.enterText(
+        find.byKey(TaskDetailInspector.subtaskInputKey),
+        'Sign macOS dmg artifact',
+      );
+      await tester.tap(find.byKey(TaskDetailInspector.addSubtaskButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign macOS dmg artifact'), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(TaskDetailInspector.openRecurrenceButtonKey),
+      );
+      await tester.tap(find.byKey(TaskDetailInspector.openRecurrenceButtonKey));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(RecurrenceBuilderSheet.modeChipKey(ScheduleMode.customDates)),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(RecurrenceBuilderSheet.customDateInputKey),
+        '2027-01-20',
+      );
+      await tester.tap(
+        find.byKey(RecurrenceBuilderSheet.addCustomDateButtonKey),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(RecurrenceBuilderSheet.customDateInputKey),
+        '2027-03-04',
+      );
+      await tester.tap(
+        find.byKey(RecurrenceBuilderSheet.addCustomDateButtonKey),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(RecurrenceBuilderSheet.saveButtonKey));
+      await tester.pumpAndSettle();
+
+      expect(tasksRepo.savedSchedule?.mode, ScheduleMode.customDates);
+      expect(
+        tasksRepo.savedSchedule?.customDates,
+        <String>['2027-01-20', '2027-03-04'],
+      );
+
+      // Open Public Share Controls, verify warning + explicit confirmation, preview, and publish.
+      await tester.ensureVisible(
+        find.byKey(TaskDetailInspector.openPublicShareButtonKey),
+      );
+      await tester.tap(find.byKey(TaskDetailInspector.openPublicShareButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.text('Public visibility warning'), findsOneWidget);
+
+      await tester.tap(find.byKey(PublicShareSheet.previewButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.text('Public Preview Snapshot'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(PublicShareSheet.confirmCheckboxKey));
+      await tester.tap(find.byKey(PublicShareSheet.confirmCheckboxKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(PublicShareSheet.publishButtonKey));
+      await tester.pumpAndSettle();
+
+      expect(tasksRepo.lastVisibilityUpdate?.confirmPublic, isTrue);
+      expect(tasksRepo.lastVisibilityUpdate?.visibility, 'public');
+      expect(
+        find.textContaining('https://tasks.asodya.com/public/tasks/pub-share-42'),
+        findsWidgets,
+      );
+      await tester.ensureVisible(find.byKey(PublicShareSheet.revokeButtonKey));
+      await tester.tap(find.byKey(PublicShareSheet.revokeButtonKey));
+      await tester.pumpAndSettle();
+      expect(tasksRepo.lastVisibilityUpdate?.visibility, 'private');
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+
+      // Switch to Kanban Board and verify all 5 core status columns.
+      await tester.tap(find.byKey(AsodyaWorkspaceShell.navItemKey('board')));
+      await tester.pumpAndSettle();
+      for (final TaskStatus status in TaskStatus.values) {
+        expect(find.byKey(TasksKanbanView.columnKey(status)), findsOneWidget);
+      }
+
+      // Switch to Goals & Roles and verify Life Roles + Goals + Role creation.
+      await tester.tap(find.byKey(AsodyaWorkspaceShell.navItemKey('goals')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sportsman'), findsNWidgets(2));
+      expect(find.text('Run 600 km in 2027'), findsOneWidget);
+      expect(find.byKey(GoalsRolesView.addRoleButtonKey), findsOneWidget);
+      expect(find.byKey(GoalsRolesView.addGoalButtonKey), findsOneWidget);
+
+      await tester.tap(find.byKey(GoalsRolesView.addRoleButtonKey));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Husband');
+      await tester.tap(find.text('Create Role'));
+      await tester.pumpAndSettle();
+      expect(find.text('Husband'), findsOneWidget);
+
+      // Switch to AI Drafts Inbox, inspect draft with AI OUTPUT badge, and apply.
+      await tester.tap(find.byKey(AsodyaWorkspaceShell.navItemKey('drafts')));
+      await tester.pumpAndSettle();
+      expect(find.text('AI OUTPUT'), findsWidgets);
+      await tester.tap(find.text('Draft from note note-88'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Follow up on gateway release notes'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.byKey(AiDraftsView.applyDraftButtonKey));
+      await tester.tap(find.byKey(AiDraftsView.applyDraftButtonKey));
+      await tester.pumpAndSettle();
+      expect(container.draftsController.pendingDrafts, isEmpty);
+    });
+
+    testWidgets('hides Admin shortcut for non-admin users and adapts cleanly across Tablet and Mobile breakpoints', (
+      WidgetTester tester,
+    ) async {
+      // Non-admin user on Tablet (800 x 1024).
+      _setViewport(tester, const Size(800, 1024));
+      final TasksAppContainer tabletContainer = _buildContainer(
+        authRepo: _StubAuthRepo(
+          session: const AuthSessionUser(
+            userUuidId: 'user-uuid-77',
+            email: 'member@asodya.com',
+            firstName: 'Member',
+            accessLevel: 3,
+          ),
+        ),
+      );
+      addTearDown(tabletContainer.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          container: tabletContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: false,
+          platformOverride: TargetPlatform.android,
+          initialConsentAccepted: true,
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(AsodyaWorkspaceShell.tabletRailKey), findsOneWidget);
+      expect(find.byKey(AsodyaWorkspaceShell.adminShortcutKey), findsNothing);
+
+      // Mobile breakpoint (390 x 844) renders bottom nav bar and opens modal sheet inspector.
+      _setViewport(tester, const Size(390, 844));
+      await tester.pumpAndSettle();
+      expect(find.byKey(AsodyaWorkspaceShell.mobileBottomBarKey), findsOneWidget);
+
+      await tester.tap(find.text('Write release checklist'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TaskDetailInspector.inspectorKey), findsOneWidget);
+    });
+
+    testWidgets('Web / Home adapts cleanly on Mobile (390 x 844) hiding decorative desktop hero avatar', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(390, 844));
+      final TasksAppContainer container = _buildContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          container: container,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AsodyaPublicShell), findsOneWidget);
+      expect(find.byType(AsodyaFloatingAvatar), findsNothing);
+      expect(find.byKey(TasksHomeView.primaryCtaKey), findsOneWidget);
+    });
+  });
+}
