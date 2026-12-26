@@ -10,6 +10,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
   asodya_ui:
     git:
       url: https://github.com/wilsonborba/asodya_ui.git

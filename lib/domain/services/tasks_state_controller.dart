@@ -29,6 +29,9 @@ class AuthStateController extends ChangeNotifier {
   AuthSessionUser? _user;
   LegalConsentState? _legalConsent;
   PendingNativeHandoff? _pendingHandoff;
+  PlatformDownloadCatalog? _downloadCatalog;
+  bool _loadingDownloads = false;
+  String? _downloadsError;
   String? _errorMessage;
   bool _busy = false;
 
@@ -38,8 +41,35 @@ class AuthStateController extends ChangeNotifier {
       _status == AuthSessionStatus.signedIn && _user != null;
   LegalConsentState? get legalConsent => _legalConsent;
   PendingNativeHandoff? get pendingHandoff => _pendingHandoff;
+  PlatformDownloadCatalog? get downloadCatalog => _downloadCatalog;
+  bool get isLoadingDownloads => _loadingDownloads;
+  String? get downloadsError => _downloadsError;
   String? get errorMessage => _errorMessage;
   bool get isBusy => _busy;
+
+  Future<PlatformDownloadCatalog?> loadDownloadCatalog({
+    bool forceRefresh = false,
+  }) async {
+    if (_downloadCatalog != null && !forceRefresh) {
+      return _downloadCatalog;
+    }
+    _loadingDownloads = true;
+    _downloadsError = null;
+    notifyListeners();
+    try {
+      _downloadCatalog = await _repository.loadDownloadCatalog();
+      return _downloadCatalog;
+    } on ApiException catch (error) {
+      _downloadsError = error.text;
+      return null;
+    } catch (_) {
+      _downloadsError = 'Could not load release downloads.';
+      return null;
+    } finally {
+      _loadingDownloads = false;
+      notifyListeners();
+    }
+  }
 
   String? get avatarUrl =>
       _user == null ? null : _repository.buildAvatarUrl(_user!.userUuidId);
@@ -461,6 +491,39 @@ class TasksController extends ChangeNotifier {
     return updated;
   }
 
+  Future<TaskDetail> promoteTask(
+    String taskId, {
+    String? workspaceId,
+    PromoteTaskRequest? request,
+  }) async {
+    final TaskDetail promoted = await _repository.promoteTask(
+      taskId,
+      workspaceId: workspaceId,
+      request: request,
+    );
+    _replaceTaskSummary(promoted.summary);
+    if (_selectedTask?.id == taskId) {
+      _selectedTask = promoted;
+    }
+    notifyListeners();
+    return promoted;
+  }
+
+  void clearSelectedTask() {
+    if (_selectedTask == null && _selectedSchedule == null) {
+      return;
+    }
+    _selectedTask = null;
+    _selectedSchedule = null;
+    _selectedReminders = const <TaskReminder>[];
+    _lastVisibilityState = null;
+    notifyListeners();
+  }
+
+  Future<PublicTaskView> loadPublicTask(String publicShareId) {
+    return _repository.getPublicTask(publicShareId);
+  }
+
   Future<TaskDetail> toggleTaskCompleted(TaskSummary task) {
     final TaskStatus nextStatus =
         task.isCompleted ? TaskStatus.todo : TaskStatus.completed;
@@ -722,6 +785,38 @@ class PlanningController extends ChangeNotifier {
     return created;
   }
 
+  Future<GoalDetail> updateGoal(String goalId, UpdateGoalRequest request) async {
+    final GoalDetail updated = await _repository.updateGoal(goalId, request);
+    final List<GoalSummary> next = _goals
+        .map((GoalSummary item) => item.id == goalId ? updated.summary : item)
+        .toList();
+    _goals = List<GoalSummary>.unmodifiable(next);
+    notifyListeners();
+    return updated;
+  }
+
+  Future<void> deleteGoal(String goalId) async {
+    await _repository.deleteGoal(goalId);
+    _goals = List<GoalSummary>.unmodifiable(
+      _goals.where((GoalSummary item) => item.id != goalId),
+    );
+    notifyListeners();
+  }
+
+  Future<GoalLink> linkGoalTarget({
+    required String goalId,
+    required GoalTargetType targetType,
+    required String targetId,
+  }) async {
+    final GoalLink link = await _repository.addGoalLink(
+      goalId: goalId,
+      targetType: targetType,
+      targetId: targetId,
+    );
+    notifyListeners();
+    return link;
+  }
+
   Future<UserRole> createRole({required String name, String? description}) async {
     final UserRole created = await _repository.createRole(
       name: name,
@@ -730,6 +825,17 @@ class PlanningController extends ChangeNotifier {
     _roles = List<UserRole>.unmodifiable(<UserRole>[..._roles, created]);
     notifyListeners();
     return created;
+  }
+
+  Future<void> deleteRole(String roleId) async {
+    await _repository.deleteRole(roleId);
+    _roles = List<UserRole>.unmodifiable(
+      _roles.where((UserRole role) => role.id != roleId),
+    );
+    _bindings = List<UserRoleBinding>.unmodifiable(
+      _bindings.where((UserRoleBinding b) => b.userRoleId != roleId),
+    );
+    notifyListeners();
   }
 
   Future<UserRoleBinding> bindRole({
@@ -806,6 +912,22 @@ class DraftsController extends ChangeNotifier {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  Future<AiDraftDetail> updateDraft(
+    String draftId,
+    UpdateDraftRequest request,
+  ) async {
+    final AiDraftDetail updated = await _repository.updateDraft(
+      draftId,
+      request,
+    );
+    _replaceDraftSummary(updated.summary);
+    if (_selectedDraft?.summary.id == draftId) {
+      _selectedDraft = updated;
+    }
+    notifyListeners();
+    return updated;
   }
 
   Future<ApplyDraftResult> acceptDraft(
