@@ -1,0 +1,975 @@
+/// Domain `ChangeNotifier` state controllers for authentication, workspaces,
+/// tasks/subtasks/horizons/public shares, goals/life roles/schedules, and AI
+/// drafts.
+library;
+
+import 'package:flutter/foundation.dart';
+
+import '../../core/api_envelope.dart';
+import '../models/auth_models.dart';
+import '../models/draft_models.dart';
+import '../models/planning_models.dart';
+import '../models/schedule_models.dart';
+import '../models/task_models.dart';
+import '../models/workspace_models.dart';
+import '../repositories/tasks_repository.dart';
+import 'recurrence_engine.dart';
+
+/// Session lifecycle status for wildcard `.asodya.com` SSO and native handoff.
+enum AuthSessionStatus { checking, signedOut, signedIn }
+
+/// Manages authenticated user state, legal consent, and download catalog.
+class AuthStateController extends ChangeNotifier {
+  AuthStateController({required AuthRepository repository})
+      : _repository = repository;
+
+  final AuthRepository _repository;
+
+  AuthSessionStatus _status = AuthSessionStatus.checking;
+  AuthSessionUser? _user;
+  LegalConsentState? _legalConsent;
+  PendingNativeHandoff? _pendingHandoff;
+  PlatformDownloadCatalog? _downloadCatalog;
+  bool _loadingDownloads = false;
+  String? _downloadsError;
+  String? _errorMessage;
+  bool _busy = false;
+
+  AuthSessionStatus get status => _status;
+  AuthSessionUser? get user => _user;
+  bool get isSignedIn =>
+      _status == AuthSessionStatus.signedIn && _user != null;
+  LegalConsentState? get legalConsent => _legalConsent;
+  PendingNativeHandoff? get pendingHandoff => _pendingHandoff;
+  PlatformDownloadCatalog? get downloadCatalog => _downloadCatalog;
+  bool get isLoadingDownloads => _loadingDownloads;
+  String? get downloadsError => _downloadsError;
+  String? get errorMessage => _errorMessage;
+  bool get isBusy => _busy;
+
+  Future<PlatformDownloadCatalog?> loadDownloadCatalog({
+    bool forceRefresh = false,
+  }) async {
+    if (_downloadCatalog != null && !forceRefresh) {
+      return _downloadCatalog;
+    }
+    _loadingDownloads = true;
+    _downloadsError = null;
+    notifyListeners();
+    try {
+      _downloadCatalog = await _repository.loadDownloadCatalog();
+      return _downloadCatalog;
+    } on ApiException catch (error) {
+      _downloadsError = error.text;
+      return null;
+    } catch (_) {
+      _downloadsError = 'Could not load release downloads.';
+      return null;
+    } finally {
+      _loadingDownloads = false;
+      notifyListeners();
+    }
+  }
+
+  String? get avatarUrl =>
+      _user == null ? null : _repository.buildAvatarUrl(_user!.userUuidId);
+
+  Future<void> checkSession({bool loadLegalConsent = false}) async {
+    _status = AuthSessionStatus.checking;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final AuthSessionUser? sessionUser = await _repository.checkSession();
+      if (sessionUser == null) {
+        _user = null;
+        _legalConsent = null;
+        _status = AuthSessionStatus.signedOut;
+      } else {
+        _user = sessionUser;
+        _status = AuthSessionStatus.signedIn;
+        if (loadLegalConsent) {
+          await refreshLegalConsent();
+        }
+      }
+    } on ApiException catch (error) {
+      _user = null;
+      _status = AuthSessionStatus.signedOut;
+      _errorMessage = error.text;
+    } catch (_) {
+      _user = null;
+      _status = AuthSessionStatus.signedOut;
+      _errorMessage = 'Could not verify session.';
+    }
+    notifyListeners();
+  }
+
+  Future<bool> exchangeWebToken(String token) async {
+    _busy = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final bool exchanged = await _repository.exchangeWebToken(token);
+      if (!exchanged) {
+        _status = AuthSessionStatus.signedOut;
+        _errorMessage = 'Could not complete sign-in exchange.';
+        return false;
+      }
+      await checkSession(loadLegalConsent: true);
+      return isSignedIn;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  PendingNativeHandoff startNativeHandoff() {
+    final PendingNativeHandoff handoff = _repository.prepareNativeHandoff();
+    _pendingHandoff = handoff;
+    _errorMessage = null;
+    notifyListeners();
+    return handoff;
+  }
+
+  Future<NativeHandoffResult> finishNativeHandoff() async {
+    final PendingNativeHandoff? handoff = _pendingHandoff;
+    if (handoff == null) {
+      return const NativeHandoffResult(
+        status: NativeHandoffStatus.used,
+        message: 'Start sign-in again.',
+      );
+    }
+    _busy = true;
+    notifyListeners();
+    try {
+      final NativeHandoffResult result =
+          await _repository.finishNativeHandoff(handoff);
+      if (result.status == NativeHandoffStatus.success) {
+        _pendingHandoff = null;
+        await checkSession(loadLegalConsent: true);
+      } else if (result.status != NativeHandoffStatus.notFinished) {
+        _pendingHandoff = null;
+        _errorMessage = result.message;
+      }
+      return result;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshLegalConsent() async {
+    if (!isSignedIn) {
+      return;
+    }
+    try {
+      _legalConsent = await _repository.getLegalStatus();
+      notifyListeners();
+    } on ApiException catch (error) {
+      _errorMessage = error.text;
+      notifyListeners();
+    }
+  }
+
+  Future<void> acceptLegalDocument(String documentType) async {
+    final LegalDocumentStatus updated =
+        await _repository.acceptLegalDocument(documentType);
+    final Map<String, LegalDocumentStatus> nextDocs =
+        Map<String, LegalDocumentStatus>.from(
+      _legalConsent?.documents ?? const <String, LegalDocumentStatus>{},
+    );
+    nextDocs[documentType] = updated;
+    _legalConsent = LegalConsentState(
+      documents: Map<String, LegalDocumentStatus>.unmodifiable(nextDocs),
+    );
+    notifyListeners();
+  }
+
+  Future<void> logout() async {
+    _busy = true;
+    notifyListeners();
+    try {
+      await _repository.logout();
+    } finally {
+      _user = null;
+      _legalConsent = null;
+      _pendingHandoff = null;
+      _status = AuthSessionStatus.signedOut;
+      _busy = false;
+      notifyListeners();
+    }
+  }
+}
+
+/// Manages workspaces, projects, list groups, lists, workflow flags, and tags.
+class WorkspacesController extends ChangeNotifier {
+  WorkspacesController({required WorkspacesRepository repository})
+      : _repository = repository;
+
+  final WorkspacesRepository _repository;
+
+  List<Workspace> _workspaces = const <Workspace>[];
+  String? _activeWorkspaceId;
+  List<Project> _projects = const <Project>[];
+  List<ListGroup> _listGroups = const <ListGroup>[];
+  List<TaskList> _lists = const <TaskList>[];
+  List<WorkflowFlag> _workflowFlags = const <WorkflowFlag>[];
+  List<Tag> _tags = const <Tag>[];
+  bool _loading = false;
+  String? _errorMessage;
+
+  List<Workspace> get workspaces => _workspaces;
+  String? get activeWorkspaceId => _activeWorkspaceId;
+  Workspace? get activeWorkspace {
+    if (_activeWorkspaceId == null) {
+      return null;
+    }
+    for (final Workspace ws in _workspaces) {
+      if (ws.id == _activeWorkspaceId) {
+        return ws;
+      }
+    }
+    return null;
+  }
+
+  List<Project> get projects => _projects;
+  List<ListGroup> get listGroups => _listGroups;
+  List<TaskList> get lists => _lists;
+  List<WorkflowFlag> get workflowFlags => _workflowFlags;
+  List<Tag> get tags => _tags;
+  bool get isLoading => _loading;
+  String? get errorMessage => _errorMessage;
+
+  Future<void> loadWorkspaces({String? selectWorkspaceId}) async {
+    _loading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      _workspaces = List<Workspace>.unmodifiable(
+        await _repository.listWorkspaces(),
+      );
+      if (_workspaces.isEmpty) {
+        _activeWorkspaceId = null;
+        _clearWorkspaceChildren();
+      } else {
+        final String targetId = selectWorkspaceId ??
+            (_activeWorkspaceId != null &&
+                    _workspaces.any((Workspace w) => w.id == _activeWorkspaceId)
+                ? _activeWorkspaceId!
+                : _workspaces.first.id);
+        await selectWorkspace(targetId);
+      }
+    } on ApiException catch (error) {
+      _errorMessage = error.text;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> selectWorkspace(String workspaceId) async {
+    _activeWorkspaceId = workspaceId;
+    _loading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final List<Object> loaded = await Future.wait<Object>(<Future<Object>>[
+        _repository.listProjects(workspaceId),
+        _repository.listListGroups(workspaceId),
+        _repository.listLists(workspaceId),
+        _repository.listWorkflowFlags(workspaceId),
+        _repository.listTags(workspaceId),
+      ]);
+      _projects = List<Project>.unmodifiable(loaded[0] as List<Project>);
+      _listGroups = List<ListGroup>.unmodifiable(loaded[1] as List<ListGroup>);
+      _lists = List<TaskList>.unmodifiable(loaded[2] as List<TaskList>);
+      _workflowFlags = List<WorkflowFlag>.unmodifiable(
+        loaded[3] as List<WorkflowFlag>,
+      );
+      _tags = List<Tag>.unmodifiable(loaded[4] as List<Tag>);
+    } on ApiException catch (error) {
+      _errorMessage = error.text;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<Workspace> createWorkspace(CreateWorkspaceRequest request) async {
+    final Workspace created = await _repository.createWorkspace(request);
+    _workspaces = List<Workspace>.unmodifiable(<Workspace>[
+      ..._workspaces,
+      created,
+    ]);
+    await selectWorkspace(created.id);
+    return created;
+  }
+
+  Future<Project> createProject(CreateProjectRequest request) async {
+    final String? wsId = _activeWorkspaceId;
+    if (wsId == null) {
+      throw StateError('No active workspace selected.');
+    }
+    final Project created = await _repository.createProject(wsId, request);
+    _projects = List<Project>.unmodifiable(<Project>[..._projects, created]);
+    notifyListeners();
+    return created;
+  }
+
+  Future<TaskList> createList(CreateListRequest request) async {
+    final String? wsId = _activeWorkspaceId;
+    if (wsId == null) {
+      throw StateError('No active workspace selected.');
+    }
+    final TaskList created = await _repository.createList(wsId, request);
+    _lists = List<TaskList>.unmodifiable(<TaskList>[..._lists, created]);
+    notifyListeners();
+    return created;
+  }
+
+  void _clearWorkspaceChildren() {
+    _projects = const <Project>[];
+    _listGroups = const <ListGroup>[];
+    _lists = const <TaskList>[];
+    _workflowFlags = const <WorkflowFlag>[];
+    _tags = const <Tag>[];
+  }
+}
+
+/// Manages task lists, subtasks, smart views, Today/Week/Month/Semester/Year
+/// horizon views, task detail hydration, and public share toggles.
+class TasksController extends ChangeNotifier {
+  TasksController({required TasksRepository repository})
+      : _repository = repository;
+
+  final TasksRepository _repository;
+
+  List<TaskSummary> _tasks = const <TaskSummary>[];
+  List<TaskSummary> _suggestions = const <TaskSummary>[];
+  final Map<String, List<TaskSummary>> _subtasksByParent =
+      <String, List<TaskSummary>>{};
+  TaskDetail? _selectedTask;
+  TaskScheduleState? _selectedSchedule;
+  List<TaskReminder> _selectedReminders = const <TaskReminder>[];
+  TaskVisibilityState? _lastVisibilityState;
+  SmartView _activeSmartView = SmartView.myDay;
+  TaskHorizon? _activeHorizon;
+  String? _activeHorizonKey;
+  String? _nextCursor;
+  bool _hasMore = false;
+  bool _loading = false;
+  String? _errorMessage;
+
+  List<TaskSummary> get tasks => _tasks;
+  List<TaskSummary> get suggestions => _suggestions;
+  TaskDetail? get selectedTask => _selectedTask;
+  TaskScheduleState? get selectedSchedule => _selectedSchedule;
+  List<TaskReminder> get selectedReminders => _selectedReminders;
+  TaskVisibilityState? get lastVisibilityState => _lastVisibilityState;
+  SmartView get activeSmartView => _activeSmartView;
+  TaskHorizon? get activeHorizon => _activeHorizon;
+  String? get activeHorizonKey => _activeHorizonKey;
+  bool get hasMore => _hasMore;
+  bool get isLoading => _loading;
+  String? get errorMessage => _errorMessage;
+
+  List<TaskSummary> subtasksFor(String parentTaskId) =>
+      _subtasksByParent[parentTaskId] ?? const <TaskSummary>[];
+
+  /// Loads tasks for a smart view (My Day, Important, Planned, Inbox, etc.).
+  Future<void> loadSmartView(
+    SmartView view, {
+    String? workspaceId,
+    String? listId,
+    String? projectId,
+    DateTime? referenceDate,
+    bool includeSuggestions = false,
+  }) async {
+    _activeSmartView = view;
+    _activeHorizon = null;
+    _activeHorizonKey = null;
+    final String? dateParam = referenceDate == null
+        ? null
+        : RecurrenceEngine.horizonKeyFor(TaskHorizon.day, referenceDate);
+    await _fetchTasks(
+      workspaceId: workspaceId,
+      query: TaskListQuery(
+        view: view,
+        date: dateParam,
+        includeSuggestions: includeSuggestions,
+        listId: listId,
+        projectId: projectId,
+      ),
+    );
+  }
+
+  /// Loads Today / Week / Month / Quarter / Semester / Year horizon views.
+  Future<void> loadHorizonView(
+    TaskHorizon horizon, {
+    DateTime? anchor,
+    String? workspaceId,
+  }) async {
+    final DateTime effectiveAnchor = (anchor ?? DateTime.now()).toUtc();
+    final String key = RecurrenceEngine.horizonKeyFor(horizon, effectiveAnchor);
+    _activeHorizon = horizon;
+    _activeHorizonKey = key;
+    _activeSmartView = SmartView.all;
+    await _fetchTasks(
+      workspaceId: workspaceId,
+      query: TaskListQuery(
+        horizon: horizon,
+        horizonKey: key,
+      ),
+    );
+  }
+
+  /// Loads child subtasks for [parentTaskId].
+  Future<List<TaskSummary>> loadSubtasks(
+    String parentTaskId, {
+    String? workspaceId,
+  }) async {
+    final TaskListQuery query = TaskListQuery(parentTaskId: parentTaskId);
+    final TaskPage page = workspaceId != null
+        ? await _repository.listWorkspaceTasks(workspaceId, query)
+        : await _repository.listUnifiedTasks(query);
+    _subtasksByParent[parentTaskId] = List<TaskSummary>.unmodifiable(page.items);
+    notifyListeners();
+    return _subtasksByParent[parentTaskId]!;
+  }
+
+  Future<TaskDetail> selectTask(String taskId) async {
+    _loading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final TaskDetail detail = await _repository.getTask(taskId);
+      _selectedTask = detail;
+      return detail;
+    } on ApiException catch (error) {
+      _errorMessage = error.text;
+      rethrow;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<TaskDetail> createTask(
+    String workspaceId,
+    CreateTaskRequest request,
+  ) async {
+    final TaskDetail created = await _repository.createTask(
+      workspaceId,
+      request,
+    );
+    if (created.summary.parentTaskId != null) {
+      final String parentId = created.summary.parentTaskId!;
+      _subtasksByParent[parentId] = List<TaskSummary>.unmodifiable(<TaskSummary>[
+        ...subtasksFor(parentId),
+        created.summary,
+      ]);
+    } else {
+      _tasks = List<TaskSummary>.unmodifiable(<TaskSummary>[
+        created.summary,
+        ..._tasks,
+      ]);
+    }
+    _selectedTask = created;
+    notifyListeners();
+    return created;
+  }
+
+  Future<TaskDetail> updateTask(
+    String taskId,
+    UpdateTaskRequest request,
+  ) async {
+    final TaskDetail updated = await _repository.updateTask(taskId, request);
+    _replaceTaskSummary(updated.summary);
+    if (_selectedTask?.id == taskId) {
+      _selectedTask = updated;
+    }
+    notifyListeners();
+    return updated;
+  }
+
+  Future<TaskDetail> promoteTask(
+    String taskId, {
+    String? workspaceId,
+    PromoteTaskRequest? request,
+  }) async {
+    final TaskDetail promoted = await _repository.promoteTask(
+      taskId,
+      workspaceId: workspaceId,
+      request: request,
+    );
+    _replaceTaskSummary(promoted.summary);
+    if (_selectedTask?.id == taskId) {
+      _selectedTask = promoted;
+    }
+    notifyListeners();
+    return promoted;
+  }
+
+  void clearSelectedTask() {
+    if (_selectedTask == null && _selectedSchedule == null) {
+      return;
+    }
+    _selectedTask = null;
+    _selectedSchedule = null;
+    _selectedReminders = const <TaskReminder>[];
+    _lastVisibilityState = null;
+    notifyListeners();
+  }
+
+  Future<PublicTaskView> loadPublicTask(String publicShareId) {
+    return _repository.getPublicTask(publicShareId);
+  }
+
+  Future<TaskDetail> toggleTaskCompleted(TaskSummary task) {
+    final TaskStatus nextStatus =
+        task.isCompleted ? TaskStatus.todo : TaskStatus.completed;
+    return updateTask(
+      task.id,
+      UpdateTaskRequest(status: nextStatus, revision: task.revision),
+    );
+  }
+
+  Future<void> deleteTask(String taskId) async {
+    await _repository.deleteTask(taskId);
+    _tasks = List<TaskSummary>.unmodifiable(
+      _tasks.where((TaskSummary item) => item.id != taskId),
+    );
+    for (final String parentId in _subtasksByParent.keys.toList()) {
+      _subtasksByParent[parentId] = List<TaskSummary>.unmodifiable(
+        _subtasksByParent[parentId]!.where((TaskSummary item) => item.id != taskId),
+      );
+    }
+    if (_selectedTask?.id == taskId) {
+      _selectedTask = null;
+    }
+    notifyListeners();
+  }
+
+  /// Preview or toggle explicit public sharing on a task (T2.25).
+  Future<PublicTaskView> previewPublicTask(
+    String taskId, {
+    bool includeDescription = false,
+    bool includeSubtasks = false,
+  }) {
+    return _repository.getPublicPreview(
+      taskId,
+      includeDescription: includeDescription,
+      includeSubtasks: includeSubtasks,
+    );
+  }
+
+  Future<TaskVisibilityState> publishTaskPublicly(
+    String taskId, {
+    bool includeDescription = false,
+    bool includeSubtasks = false,
+  }) async {
+    final TaskVisibilityState state = await _repository.updateTaskVisibility(
+      taskId,
+      UpdateTaskVisibilityRequest(
+        visibility: 'public',
+        confirmPublic: true,
+        publicIncludeDescription: includeDescription,
+        publicIncludeSubtasks: includeSubtasks,
+      ),
+    );
+    _lastVisibilityState = state;
+    notifyListeners();
+    return state;
+  }
+
+  Future<TaskVisibilityState> revokePublicTask(String taskId) async {
+    final TaskVisibilityState state = await _repository.updateTaskVisibility(
+      taskId,
+      const UpdateTaskVisibilityRequest(visibility: 'private'),
+    );
+    _lastVisibilityState = state;
+    notifyListeners();
+    return state;
+  }
+
+  /// Loads schedule and reminders for [taskId].
+  Future<void> loadTaskScheduleAndReminders(String taskId) async {
+    final List<Object> loaded = await Future.wait<Object>(<Future<Object>>[
+      _repository.getSchedule(taskId),
+      _repository.listTaskReminders(taskId),
+    ]);
+    _selectedSchedule = loaded[0] as TaskScheduleState;
+    _selectedReminders = List<TaskReminder>.unmodifiable(
+      loaded[1] as List<TaskReminder>,
+    );
+    notifyListeners();
+  }
+
+  /// Saves a flexible recurrence [spec] (interval, custom_dates, custom_cycle).
+  Future<TaskScheduleState> saveTaskSchedule(
+    String taskId,
+    ScheduleSpec spec,
+  ) async {
+    final TaskScheduleState updated = await _repository.setSchedule(taskId, spec);
+    _selectedSchedule = updated;
+    _replaceTaskSummary(updated.task);
+    notifyListeners();
+    return updated;
+  }
+
+  /// Advances a recurring task to its next occurrence.
+  Future<TaskScheduleState> completeTaskOccurrence(
+    String taskId, {
+    String? completedAt,
+  }) async {
+    final TaskScheduleState updated = await _repository.completeOccurrence(
+      taskId,
+      completedAt: completedAt,
+    );
+    _selectedSchedule = updated;
+    _replaceTaskSummary(updated.task);
+    notifyListeners();
+    return updated;
+  }
+
+  /// Creates a notification or alarm reminder attached to [taskId].
+  Future<TaskReminder> createTaskReminder({
+    required String taskId,
+    required String remindAt,
+    ReminderKind kind = ReminderKind.notification,
+  }) async {
+    final TaskReminder created = await _repository.createReminder(
+      taskId: taskId,
+      remindAt: remindAt,
+      kind: kind,
+    );
+    _selectedReminders = List<TaskReminder>.unmodifiable(<TaskReminder>[
+      ..._selectedReminders,
+      created,
+    ]);
+    notifyListeners();
+    return created;
+  }
+
+  Future<void> _fetchTasks({
+    required TaskListQuery query,
+    String? workspaceId,
+    bool append = false,
+  }) async {
+    _loading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final TaskPage page = workspaceId != null
+          ? await _repository.listWorkspaceTasks(workspaceId, query)
+          : await _repository.listUnifiedTasks(query);
+      _tasks = List<TaskSummary>.unmodifiable(
+        append ? <TaskSummary>[..._tasks, ...page.items] : page.items,
+      );
+      _suggestions = List<TaskSummary>.unmodifiable(
+        page.suggestions ?? const <TaskSummary>[],
+      );
+      _nextCursor = page.nextCursor;
+      _hasMore = page.hasMore;
+    } on ApiException catch (error) {
+      _errorMessage = error.text;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadMore({String? workspaceId}) async {
+    if (!_hasMore || _nextCursor == null || _loading) {
+      return;
+    }
+    await _fetchTasks(
+      workspaceId: workspaceId,
+      append: true,
+      query: TaskListQuery(
+        view: _activeHorizon == null ? _activeSmartView : null,
+        horizon: _activeHorizon,
+        horizonKey: _activeHorizonKey,
+        cursor: _nextCursor,
+      ),
+    );
+  }
+
+  void _replaceTaskSummary(TaskSummary summary) {
+    final int idx = _tasks.indexWhere((TaskSummary item) => item.id == summary.id);
+    if (idx >= 0) {
+      final List<TaskSummary> copy = List<TaskSummary>.from(_tasks);
+      copy[idx] = summary;
+      _tasks = List<TaskSummary>.unmodifiable(copy);
+    }
+    if (summary.parentTaskId != null &&
+        _subtasksByParent.containsKey(summary.parentTaskId)) {
+      final List<TaskSummary> children =
+          List<TaskSummary>.from(_subtasksByParent[summary.parentTaskId]!);
+      final int childIdx =
+          children.indexWhere((TaskSummary item) => item.id == summary.id);
+      if (childIdx >= 0) {
+        children[childIdx] = summary;
+        _subtasksByParent[summary.parentTaskId!] =
+            List<TaskSummary>.unmodifiable(children);
+      }
+    }
+  }
+}
+
+/// Manages strategic Goals, personal Life Roles, bindings, and role buckets.
+class PlanningController extends ChangeNotifier {
+  PlanningController({required PlanningRepository repository})
+      : _repository = repository;
+
+  final PlanningRepository _repository;
+
+  List<GoalSummary> _goals = const <GoalSummary>[];
+  List<UserRole> _roles = const <UserRole>[];
+  List<UserRoleBinding> _bindings = const <UserRoleBinding>[];
+  List<RolePlanningBucket> _roleBuckets = const <RolePlanningBucket>[];
+  bool _loading = false;
+  String? _errorMessage;
+
+  List<GoalSummary> get goals => _goals;
+  List<UserRole> get roles => _roles;
+  List<UserRoleBinding> get bindings => _bindings;
+  List<RolePlanningBucket> get roleBuckets => _roleBuckets;
+  bool get isLoading => _loading;
+  String? get errorMessage => _errorMessage;
+
+  Future<void> loadAll({
+    String? workspaceId,
+    TaskHorizon? horizon,
+    String? horizonKey,
+  }) async {
+    _loading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final List<Object> results = await Future.wait<Object>(<Future<Object>>[
+        _repository.listGoals(
+          workspaceId: workspaceId,
+          horizon: horizon,
+          horizonKey: horizonKey,
+        ),
+        _repository.listRoles(),
+        _repository.listRoleBindings(),
+        _repository.getPlanningByRole(
+          horizon: horizon,
+          horizonKey: horizonKey,
+        ),
+      ]);
+      _goals = List<GoalSummary>.unmodifiable(results[0] as List<GoalSummary>);
+      _roles = List<UserRole>.unmodifiable(results[1] as List<UserRole>);
+      _bindings = List<UserRoleBinding>.unmodifiable(
+        results[2] as List<UserRoleBinding>,
+      );
+      _roleBuckets = List<RolePlanningBucket>.unmodifiable(
+        results[3] as List<RolePlanningBucket>,
+      );
+    } on ApiException catch (error) {
+      _errorMessage = error.text;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<GoalDetail> createGoal(CreateGoalRequest request) async {
+    final GoalDetail created = await _repository.createGoal(request);
+    _goals = List<GoalSummary>.unmodifiable(<GoalSummary>[
+      ..._goals,
+      created.summary,
+    ]);
+    notifyListeners();
+    return created;
+  }
+
+  Future<GoalDetail> updateGoal(String goalId, UpdateGoalRequest request) async {
+    final GoalDetail updated = await _repository.updateGoal(goalId, request);
+    final List<GoalSummary> next = _goals
+        .map((GoalSummary item) => item.id == goalId ? updated.summary : item)
+        .toList();
+    _goals = List<GoalSummary>.unmodifiable(next);
+    notifyListeners();
+    return updated;
+  }
+
+  Future<void> deleteGoal(String goalId) async {
+    await _repository.deleteGoal(goalId);
+    _goals = List<GoalSummary>.unmodifiable(
+      _goals.where((GoalSummary item) => item.id != goalId),
+    );
+    notifyListeners();
+  }
+
+  Future<GoalLink> linkGoalTarget({
+    required String goalId,
+    required GoalTargetType targetType,
+    required String targetId,
+  }) async {
+    final GoalLink link = await _repository.addGoalLink(
+      goalId: goalId,
+      targetType: targetType,
+      targetId: targetId,
+    );
+    notifyListeners();
+    return link;
+  }
+
+  Future<UserRole> createRole({required String name, String? description}) async {
+    final UserRole created = await _repository.createRole(
+      name: name,
+      description: description,
+    );
+    _roles = List<UserRole>.unmodifiable(<UserRole>[..._roles, created]);
+    notifyListeners();
+    return created;
+  }
+
+  Future<void> deleteRole(String roleId) async {
+    await _repository.deleteRole(roleId);
+    _roles = List<UserRole>.unmodifiable(
+      _roles.where((UserRole role) => role.id != roleId),
+    );
+    _bindings = List<UserRoleBinding>.unmodifiable(
+      _bindings.where((UserRoleBinding b) => b.userRoleId != roleId),
+    );
+    notifyListeners();
+  }
+
+  Future<UserRoleBinding> bindRole({
+    required RoleTargetType targetType,
+    required String targetId,
+    required String userRoleId,
+  }) async {
+    final UserRoleBinding binding = await _repository.setRoleBinding(
+      targetType: targetType,
+      targetId: targetId,
+      userRoleId: userRoleId,
+    );
+    final List<UserRoleBinding> filtered = _bindings
+        .where(
+          (UserRoleBinding b) =>
+              !(b.targetType == targetType && b.targetId == targetId),
+        )
+        .toList();
+    filtered.add(binding);
+    _bindings = List<UserRoleBinding>.unmodifiable(filtered);
+    notifyListeners();
+    return binding;
+  }
+}
+
+/// Manages synchronized AI task proposal drafts (review, accept/apply, reject).
+class DraftsController extends ChangeNotifier {
+  DraftsController({required DraftsRepository repository})
+      : _repository = repository;
+
+  final DraftsRepository _repository;
+
+  List<AiDraftSummary> _drafts = const <AiDraftSummary>[];
+  AiDraftDetail? _selectedDraft;
+  bool _loading = false;
+  String? _errorMessage;
+
+  List<AiDraftSummary> get drafts => _drafts;
+  List<AiDraftSummary> get pendingDrafts => List<AiDraftSummary>.unmodifiable(
+        _drafts.where((AiDraftSummary d) => d.status == DraftStatus.pendingReview),
+      );
+  AiDraftDetail? get selectedDraft => _selectedDraft;
+  bool get isLoading => _loading;
+  String? get errorMessage => _errorMessage;
+
+  Future<void> loadDrafts({DraftStatus? status}) async {
+    _loading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      _drafts = List<AiDraftSummary>.unmodifiable(
+        await _repository.listDrafts(status: status),
+      );
+    } on ApiException catch (error) {
+      _errorMessage = error.text;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<AiDraftDetail> openDraft(String draftId) async {
+    _loading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final AiDraftDetail detail = await _repository.getDraft(draftId);
+      _selectedDraft = detail;
+      return detail;
+    } on ApiException catch (error) {
+      _errorMessage = error.text;
+      rethrow;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<AiDraftDetail> updateDraft(
+    String draftId,
+    UpdateDraftRequest request,
+  ) async {
+    final AiDraftDetail updated = await _repository.updateDraft(
+      draftId,
+      request,
+    );
+    _replaceDraftSummary(updated.summary);
+    if (_selectedDraft?.summary.id == draftId) {
+      _selectedDraft = updated;
+    }
+    notifyListeners();
+    return updated;
+  }
+
+  Future<ApplyDraftResult> acceptDraft(
+    String draftId, {
+    String? workspaceId,
+    String? listId,
+    List<int>? selectedIndices,
+  }) async {
+    final ApplyDraftResult result = await _repository.applyDraft(
+      draftId,
+      ApplyDraftRequest(
+        workspaceId: workspaceId,
+        listId: listId,
+        selectedIndices: selectedIndices,
+      ),
+    );
+    _replaceDraftSummary(result.draft);
+    if (_selectedDraft?.summary.id == draftId) {
+      _selectedDraft = null;
+    }
+    notifyListeners();
+    return result;
+  }
+
+  Future<AiDraftSummary> rejectDraft(String draftId) async {
+    final AiDraftSummary discarded = await _repository.discardDraft(draftId);
+    _replaceDraftSummary(discarded);
+    if (_selectedDraft?.summary.id == draftId) {
+      _selectedDraft = null;
+    }
+    notifyListeners();
+    return discarded;
+  }
+
+  void _replaceDraftSummary(AiDraftSummary updated) {
+    final int idx =
+        _drafts.indexWhere((AiDraftSummary item) => item.id == updated.id);
+    if (idx < 0) {
+      return;
+    }
+    final List<AiDraftSummary> copy = List<AiDraftSummary>.from(_drafts);
+    copy[idx] = updated;
+    _drafts = List<AiDraftSummary>.unmodifiable(copy);
+  }
+}
