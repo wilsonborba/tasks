@@ -4,9 +4,9 @@ library;
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
-import '../../../core/preferences_controller.dart';
 import '../../../core/settings.dart';
 import '../../../core/version_info.dart';
+import '../handlers/preferences_controller.dart';
 
 /// Bootstrap shell confirming theme integration, locked Tasks logo, and Rule 29
 /// single-line version display while Issue #2 builds the full application UI.

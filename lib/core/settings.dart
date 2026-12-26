@@ -10,6 +10,7 @@ class AppSettings {
     this.profileUrl = defaultProfileUrl,
     this.asodyaHubUrl = defaultAsodyaHubUrl,
     this.authAppUrl = defaultAuthAppUrl,
+    this.authAppContextKey = defaultAuthAppContextKey,
     this.appSlug = defaultAppSlug,
     this.appName = defaultAppName,
     this.githubOwner = defaultGithubOwner,
@@ -45,6 +46,10 @@ class AppSettings {
         'ASODYA_AUTH_URL',
         defaultValue: defaultAuthAppUrl,
       ),
+      authAppContextKey: String.fromEnvironment(
+        'AUTH_APP_CONTEXT_KEY',
+        defaultValue: defaultAuthAppContextKey,
+      ),
       development: bool.fromEnvironment('ASODYA_DEVELOPMENT'),
     );
   }
@@ -55,6 +60,11 @@ class AppSettings {
   static const String defaultProfileUrl = 'https://profile.asodya.com';
   static const String defaultAsodyaHubUrl = 'https://asodya.com';
   static const String defaultAuthAppUrl = 'https://auth.asodya.com';
+
+  /// Public protocol obfuscation key shared across Asodya frontends to encode
+  /// non-sensitive `app_context` metadata for `auth.asodya.com`.
+  static const String defaultAuthAppContextKey =
+      'mEt5jdm9aTbUYnjhQM_tY_CTQL-JvXe0u9VdKEM2KmY=';
 
   static const String defaultAppSlug = 'tasks';
   static const String defaultAppName = 'Tasks';
@@ -68,6 +78,9 @@ class AppSettings {
   static const String userProfilePath = '/user/profile/v1/';
   static const String userAvatarPrefix = '/user/avatar/v1';
   static const String logoutPath = '/user/sync/v1/log-out';
+  static const String authLoginPath = '/login';
+  static const String authSignupPath = '/signup';
+  static const String appContextQueryParam = 'app_context';
   static const String versionAssetPath =
       'lib/presentation/frontend/assets/version.json';
 
@@ -77,6 +90,7 @@ class AppSettings {
   final String profileUrl;
   final String asodyaHubUrl;
   final String authAppUrl;
+  final String authAppContextKey;
   final String appSlug;
   final String appName;
   final String githubOwner;
@@ -150,13 +164,16 @@ class AppSettings {
 
   /// Canonical central company and legal links on `asodya.com`.
   Uri get aboutUri => Uri.parse('$_normalizedHubUrl/about');
-  Uri get contactUri => Uri.parse('$_normalizedHubUrl/contact');
+
+  /// Direct Support portal contact link pre-filled with `?app=tasks` (ASB.1).
+  Uri get contactUri => supportPortalUri();
   Uri get privacyPolicyUri => Uri.parse('$_normalizedHubUrl/privacy-policy');
   Uri get termsOfServiceUri => Uri.parse('$_normalizedHubUrl/terms-of-service');
   Uri get consentUri => Uri.parse('$_normalizedHubUrl/consent');
   Uri get profilePortalUri => Uri.parse(_trimTrailingSlash(profileUrl));
   Uri get apiDocsUri => gatewayUri('/docs');
-  Uri get authLoginUri => Uri.parse('$_normalizedAuthUrl/login');
+  Uri get authBaseUri => Uri.parse(_normalizedAuthUrl);
+  Uri get authLoginUri => Uri.parse('$_normalizedAuthUrl$authLoginPath');
 
   /// Canonical public GitHub links for release discovery.
   Uri get githubReleasesApiUri => Uri.parse(

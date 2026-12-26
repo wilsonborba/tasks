@@ -13,8 +13,9 @@ dependencies:
   asodya_ui:
     git:
       url: https://github.com/wilsonborba/asodya_ui.git
-      ref: feature/main
+      ref: v0.1.0
   crypto: ^3.0.6
+  encrypt: ^5.0.3
   http: ^1.2.2
   http_parser: ^4.1.2
   shared_preferences: ^2.3.5

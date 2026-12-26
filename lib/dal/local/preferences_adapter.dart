@@ -3,7 +3,7 @@ library;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/preferences_controller.dart';
+import '../../core/preferences.dart';
 
 /// SharedPreferences-backed implementation of [LocalPreferencesStore].
 ///

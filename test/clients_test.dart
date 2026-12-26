@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -140,6 +141,7 @@ void main() {
         settings: settings,
         transport: transport,
         secureStorage: secureStorage,
+        clock: () => DateTime.utc(2026, 12, 27, 10),
       );
 
       final PendingNativeHandoff handoff = auth.prepareNativeHandoff(
@@ -148,9 +150,36 @@ void main() {
         now: DateTime.utc(2026, 12, 27, 10),
       );
       expect(handoff.matchCode.length, 4);
+
+      final Uri nativeSignIn = auth.buildNativeSignInUri(
+        handoff,
+        platform: 'linux',
+      );
+      expect(nativeSignIn.origin, 'https://auth.asodya.com');
+      expect(nativeSignIn.path, '/login');
+      expect(nativeSignIn.queryParameters.keys, <String>['app_context']);
+      final String nativeEncrypted = nativeSignIn.queryParameters['app_context']!;
+      final Map<String, dynamic> nativePayload = jsonDecode(
+        encrypt.Encrypter(
+          encrypt.Fernet(encrypt.Key.fromBase64(settings.authAppContextKey)),
+        ).decrypt64(nativeEncrypted),
+      ) as Map<String, dynamic>;
+      expect(nativePayload['name'], 'Tasks');
+      expect(nativePayload['url_app'], 'https://tasks.asodya.com');
       expect(
-        auth.buildNativeSignInUri(handoff, platform: 'linux').toString(),
-        contains('app=tasks'),
+        nativePayload['logo_image_url'],
+        'https://tasks.asodya.com/icons/Icon-192.png',
+      );
+      expect(nativePayload['primary_color'], '#0B0C10');
+      expect(nativePayload['secondary_color'], '#8C52FF');
+      expect(nativePayload['tertiary_color'], '#22D3EE');
+      expect(nativePayload['quartary_color'], isNull);
+      expect(nativePayload['handoff_id'], handoff.handoffId);
+      expect(nativePayload['challenge'], handoff.challengeBase64Url);
+      expect(nativePayload['platform'], 'linux');
+      expect(
+        () => auth.buildNativeSignInUri(handoff, platform: 'unsupported'),
+        throwsArgumentError,
       );
 
       final NativeHandoffResult res = await auth.finishNativeHandoff(
@@ -184,6 +213,48 @@ void main() {
 
       expect(await auth.exchangeWebToken('valid-tok'), isTrue);
       expect(await auth.exchangeWebToken('expired-tok'), isFalse);
+    });
+
+    test('buildWebSignInUri encrypts Tasks app_context matching auth_apps Fernet contract', () {
+      final AuthGatewayClient auth = AuthGatewayClient(
+        settings: settings,
+        transport: GatewayHttpTransport(
+          client: MockClient((_) async => http.Response('', 200)),
+        ),
+        clock: () => DateTime.utc(2026, 12, 27, 4, 15, 0),
+      );
+
+      final Uri webSignIn = auth.buildWebSignInUri(
+        returnOrigin: Uri.parse('https://tasks.asodya.com/overview?tab=today'),
+      );
+      expect(webSignIn.origin, 'https://auth.asodya.com');
+      expect(webSignIn.path, '/login');
+      expect(webSignIn.queryParameters.keys, <String>['app_context']);
+
+      final String encrypted = webSignIn.queryParameters['app_context']!;
+      final String decrypted = encrypt.Encrypter(
+        encrypt.Fernet(encrypt.Key.fromBase64(settings.authAppContextKey)),
+      ).decrypt64(encrypted);
+      final Map<String, dynamic> payload =
+          jsonDecode(decrypted) as Map<String, dynamic>;
+
+      expect(payload['name'], 'Tasks');
+      expect(payload['url_app'], 'https://tasks.asodya.com');
+      expect(
+        payload['logo_image_url'],
+        'https://tasks.asodya.com/icons/Icon-192.png',
+      );
+      expect(payload['two_fa_auth'], isFalse);
+      expect(payload['primary_color'], '#0B0C10');
+      expect(payload['secondary_color'], '#8C52FF');
+      expect(payload['tertiary_color'], '#22D3EE');
+      expect(payload['quartary_color'], isNull);
+      expect(payload['created_at'], '2026-12-27T04:15:00.000Z');
+      expect(payload.containsKey('handoff_id'), isFalse);
+
+      final Uri webSignUp = auth.buildWebSignInUri(signUp: true);
+      expect(webSignUp.path, '/signup');
+      expect(webSignUp.queryParameters['app_context'], isNotEmpty);
     });
   });
 

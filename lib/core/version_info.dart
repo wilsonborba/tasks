@@ -1,21 +1,90 @@
-/// Rule 29 version.json metadata model, loader, and single-line ICT formatter.
+/// Pure Dart Rule 29 version.json metadata model and single-line ICT formatter.
 library;
 
 import 'dart:convert';
 
-import 'package:asodya_ui/asodya_ui.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
-
 import 'settings.dart';
+
+const String _middleDot = '\u00B7';
+const Duration _ictOffset = Duration(hours: 7);
+
+final RegExp _forbiddenPrefixPattern = RegExp(
+  r'^(release|version|deploy|deployed|updated|build)\b',
+  caseSensitive: false,
+);
+
+/// Normalizes [version] for Rule 29 single-line display.
+///
+/// Strips one optional leading `v`/`V` and rejects empty values, line breaks,
+/// and forbidden prefix labels (`Release`, `Version`, `Deploy`, `Deployed`,
+/// `Updated`, `Build`).
+String normalizeRule29Version(String version) {
+  final String trimmed = version.trim();
+  if (trimmed.isEmpty) {
+    throw ArgumentError.value(version, 'version', 'Version must not be empty.');
+  }
+  if (trimmed.contains('\n') || trimmed.contains('\r')) {
+    throw ArgumentError.value(
+      version,
+      'version',
+      'Version must not contain line breaks.',
+    );
+  }
+  if (_forbiddenPrefixPattern.hasMatch(trimmed)) {
+    throw ArgumentError.value(
+      version,
+      'version',
+      'Version must not include forbidden prefix labels.',
+    );
+  }
+  final String normalized = (trimmed.startsWith('v') || trimmed.startsWith('V'))
+      ? trimmed.substring(1).trim()
+      : trimmed;
+  if (normalized.isEmpty) {
+    throw ArgumentError.value(
+      version,
+      'version',
+      'Version must contain a version number after the v prefix.',
+    );
+  }
+  if (_forbiddenPrefixPattern.hasMatch(normalized)) {
+    throw ArgumentError.value(
+      version,
+      'version',
+      'Version must not include forbidden prefix labels.',
+    );
+  }
+  return normalized;
+}
+
+/// Formats [deployedAt] strictly in ICT (`Asia/Bangkok`, `UTC+07:00`) as
+/// `YYYY-MM-DD HH:mm:ss ICT`.
+String formatRule29IctTimestamp(DateTime deployedAt) {
+  final DateTime ict = deployedAt.toUtc().add(_ictOffset);
+  final String year = ict.year.toString().padLeft(4, '0');
+  final String month = ict.month.toString().padLeft(2, '0');
+  final String day = ict.day.toString().padLeft(2, '0');
+  final String hour = ict.hour.toString().padLeft(2, '0');
+  final String minute = ict.minute.toString().padLeft(2, '0');
+  final String second = ict.second.toString().padLeft(2, '0');
+  return '$year-$month-$day $hour:$minute:$second ICT';
+}
+
+/// Formats canonical single-line version text matching Rule 29:
+/// `v{version} · YYYY-MM-DD HH:mm:ss ICT`.
+String formatRule29VersionLabel({
+  required String version,
+  required DateTime deployedAt,
+}) {
+  final String normalized = normalizeRule29Version(version);
+  return 'v$normalized $_middleDot ${formatRule29IctTimestamp(deployedAt)}';
+}
 
 /// Machine-readable frontend release version metadata loaded from `version.json`.
 ///
 /// Preserves Flutter's string fields (`version`, `build_number`) and separates
 /// [version] and [deployedAt] while exposing the Rule 29 single-line display
 /// string via [formattedLabel].
-@immutable
 class AppVersionInfo {
   const AppVersionInfo({
     required this.appName,
@@ -30,7 +99,7 @@ class AppVersionInfo {
     if (rawVersion.isEmpty) {
       throw const FormatException('version.json is missing version.');
     }
-    final String normalizedVersion = normalizeAsodyaVersion(rawVersion);
+    final String normalizedVersion = normalizeRule29Version(rawVersion);
 
     final String rawDeployedAt = '${json['deployed_at'] ?? ''}'.trim();
     final DateTime parsedDeployedAt = rawDeployedAt.isNotEmpty
@@ -63,21 +132,21 @@ class AppVersionInfo {
 
   /// Canonical Rule 29 single-line display format:
   /// `v{version} · YYYY-MM-DD HH:mm:ss ICT`.
-  String get formattedLabel => formatAsodyaVersionLabel(
+  String get formattedLabel => formatRule29VersionLabel(
         version: version,
         deployedAt: deployedAt,
       );
 
   /// Machine-readable ISO 8601 deployment timestamp rendered with `+07:00` ICT.
   String get deployedAtIctIso {
-    final DateTime ict = deployedAt.toUtc().add(const Duration(hours: 7));
+    final DateTime ict = deployedAt.toUtc().add(_ictOffset);
     final String year = ict.year.toString().padLeft(4, '0');
     final String month = ict.month.toString().padLeft(2, '0');
     final String day = ict.day.toString().padLeft(2, '0');
     final String hour = ict.hour.toString().padLeft(2, '0');
     final String minute = ict.minute.toString().padLeft(2, '0');
     final String second = ict.second.toString().padLeft(2, '0');
-    return '$year-$month-$day' 'T$hour:$minute:$second+07:00';
+    return '$year-$month-${day}T$hour:$minute:$second+07:00';
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -109,43 +178,4 @@ class AppVersionInfo {
         packageName,
         deployedAt.toUtc().millisecondsSinceEpoch,
       );
-}
-
-/// Loads [AppVersionInfo] from web `/version.json` or the bundled native asset.
-class VersionLoader {
-  VersionLoader({
-    http.Client? client,
-    AssetBundle? bundle,
-    this.assetPath = AppSettings.versionAssetPath,
-    this.webVersionUri,
-  })  : _client = client,
-        _bundle = bundle ?? rootBundle;
-
-  final http.Client? _client;
-  final AssetBundle _bundle;
-  final String assetPath;
-  final Uri? webVersionUri;
-
-  /// Loads `version.json` from the live web deployment when [preferRemote] is
-  /// true, falling back cleanly to the bundled asset so offline native builds
-  /// always display the embedded version and ICT timestamp.
-  Future<AppVersionInfo> load({bool preferRemote = kIsWeb}) async {
-    if (preferRemote && _client != null) {
-      final Uri uri = webVersionUri ?? Uri.parse('/version.json');
-      try {
-        final http.Response response = await _client.get(
-          uri,
-          headers: const <String, String>{'Accept': 'application/json'},
-        );
-        if (response.statusCode == 200) {
-          return AppVersionInfo.parse(utf8.decode(response.bodyBytes));
-        }
-      } catch (_) {
-        // Fall back to the bundled release version asset.
-      }
-    }
-
-    final String raw = await _bundle.loadString(assetPath);
-    return AppVersionInfo.parse(raw);
-  }
 }

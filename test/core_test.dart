@@ -8,10 +8,13 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:tasks/core/api_envelope.dart';
 import 'package:tasks/core/logs.dart';
-import 'package:tasks/core/preferences_controller.dart';
+import 'package:tasks/core/preferences.dart';
 import 'package:tasks/core/settings.dart';
 import 'package:tasks/core/version_info.dart';
 import 'package:tasks/dal/local/preferences_adapter.dart';
+import 'package:tasks/dal/local/version_asset_loader.dart';
+import 'package:tasks/dal/remote/version_loader.dart';
+import 'package:tasks/presentation/frontend/handlers/preferences_controller.dart';
 
 class _FakeAssetBundle extends CachingAssetBundle {
   _FakeAssetBundle(this.assets);
@@ -44,7 +47,7 @@ void main() {
       expect(settings.appName.contains('Asodya'), isFalse);
     });
 
-    test('builds /apps/tasks/v1 paths and /user/avatar/v1/{uuid} strictly', () {
+    test('builds /apps/tasks/v1, /user/avatar/v1/{uuid}, and direct support contactUri', () {
       expect(
         settings.tasksApiUri('/workspaces').toString(),
         'https://api.asodya.com/apps/tasks/v1/workspaces',
@@ -61,6 +64,10 @@ void main() {
       expect(avatar.path.contains('/apps/profile/'), isFalse);
       expect(
         settings.supportPortalUri().toString(),
+        'https://supports.asodya.com?app=tasks',
+      );
+      expect(
+        settings.contactUri.toString(),
         'https://supports.asodya.com?app=tasks',
       );
       expect(
@@ -168,7 +175,7 @@ void main() {
   });
 
   group('Rule 29 AppVersionInfo and VersionLoader', () {
-    test('formats single-line ICT label with exact middle dot spacing', () {
+    test('formats single-line ICT label and rejects forbidden prefixes', () {
       final AppVersionInfo info = AppVersionInfo.parse(
         '{"app_name":"tasks","version":"0.3.0","build_number":"12","package_name":"tasks","deployed_at":"2026-12-15T11:40:28Z"}',
       );
@@ -177,6 +184,17 @@ void main() {
       expect(info.formattedLabel, 'v0.3.0 \u00B7 2026-12-15 18:40:28 ICT');
       expect(info.deployedAtIctIso, '2026-12-15T18:40:28+07:00');
       expect(info.formattedLabel.contains('\n'), isFalse);
+
+      for (final String bad in <String>[
+        '',
+        'Release 0.3.0',
+        'Version 0.3.0',
+        'Deployed 0.3.0',
+        'Build 12',
+        '0.3.0\nnext',
+      ]) {
+        expect(() => normalizeRule29Version(bad), throwsArgumentError);
+      }
     });
 
     test('loads remote version.json and falls back to bundled asset', () async {
@@ -184,6 +202,8 @@ void main() {
         AppSettings.versionAssetPath:
             '{"app_name":"tasks","version":"0.1.0","build_number":"1","package_name":"tasks","deployed_at":"2026-12-27T03:54:59+07:00"}',
       });
+      final AssetBundleVersionLoader assetLoader =
+          AssetBundleVersionLoader(bundle: bundle);
 
       final MockClient okClient = MockClient(
         (http.Request _) async => http.Response(
@@ -193,7 +213,7 @@ void main() {
       );
       final VersionLoader remoteLoader = VersionLoader(
         client: okClient,
-        bundle: bundle,
+        assetLoader: assetLoader,
         webVersionUri: Uri.parse('https://tasks.asodya.com/version.json'),
       );
       final AppVersionInfo remote = await remoteLoader.load(preferRemote: true);
@@ -204,7 +224,7 @@ void main() {
       );
       final VersionLoader fallbackLoader = VersionLoader(
         client: failingClient,
-        bundle: bundle,
+        assetLoader: assetLoader,
         webVersionUri: Uri.parse('https://tasks.asodya.com/version.json'),
       );
       final AppVersionInfo fallback = await fallbackLoader.load(
@@ -232,8 +252,12 @@ void main() {
     });
   });
 
-  group('PreferencesController', () {
+  group('PreferencesController and AppPreferences', () {
     test('persists and restores theme mode, locale, and minimal3dMode', () async {
+      expect(AppPreferences.normalizeLocaleCode('th_TH'), 'th');
+      expect(AppPreferences.normalizeLocaleCode('pt-BR'), 'pt');
+      expect(AppPreferences.normalizeLocaleCode('zz'), 'en');
+
       final InMemoryPreferencesStore store = InMemoryPreferencesStore();
       final PreferencesController first = PreferencesController(store: store);
       await first.load();

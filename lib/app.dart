@@ -5,7 +5,7 @@ import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'core/logs.dart';
-import 'core/preferences_controller.dart';
+import 'core/preferences.dart';
 import 'core/settings.dart';
 import 'core/version_info.dart';
 import 'dal/local/preferences_adapter.dart';
@@ -15,8 +15,10 @@ import 'dal/remote/http_transport.dart';
 import 'dal/remote/legal_consent_client.dart';
 import 'dal/remote/release_downloads_client.dart';
 import 'dal/remote/tasks_api_client.dart';
+import 'dal/remote/version_loader.dart';
 import 'domain/repositories/tasks_repository.dart';
 import 'domain/services/tasks_state_controller.dart';
+import 'presentation/frontend/handlers/preferences_controller.dart';
 import 'presentation/frontend/widgets/bootstrap_shell.dart';
 
 /// Dependency container assembling all core, DAL, and domain services.
