@@ -1,0 +1,621 @@
+/// AI Drafts Inbox (`ai_task_drafts`) with Carbon `AI OUTPUT` provenance badge,
+/// inline item editing, selective apply, discard, and `AI07` capability gate.
+library;
+
+import 'package:asodya_ui/asodya_ui.dart';
+import 'package:flutter/material.dart';
+
+import '../../../../domain/models/draft_models.dart';
+import '../../../../domain/services/tasks_state_controller.dart';
+import '../../components/tasks_common_widgets.dart';
+import '../../handlers/tasks_ui_formatters.dart';
+
+/// Displays synchronized AI-extracted task drafts for user review.
+class AiDraftsView extends StatefulWidget {
+  const AiDraftsView({
+    super.key,
+    required this.workspaceId,
+    required this.draftsController,
+    required this.onDraftApplied,
+  });
+
+  static const Key applyDraftButtonKey =
+      ValueKey<String>('ai_drafts_apply_button');
+  static const Key discardDraftButtonKey =
+      ValueKey<String>('ai_drafts_discard_button');
+  static const Key editItemButtonKey =
+      ValueKey<String>('ai_drafts_edit_item_button');
+
+  final String workspaceId;
+  final DraftsController draftsController;
+  final VoidCallback onDraftApplied;
+
+  @override
+  State<AiDraftsView> createState() => _AiDraftsViewState();
+}
+
+class _AiDraftsViewState extends State<AiDraftsView> {
+  DraftStatus? _filterStatus = DraftStatus.pendingReview;
+  final Set<int> _selectedIndices = <int>{};
+  String? _loadedDetailId;
+  bool _busy = false;
+  String? _banner;
+
+  Future<void> _openDraft(AiDraftSummary draft) async {
+    setState(() {
+      _busy = true;
+      _banner = null;
+    });
+    try {
+      final AiDraftDetail detail =
+          await widget.draftsController.openDraft(draft.id);
+      if (mounted) {
+        setState(() {
+          _loadedDetailId = detail.summary.id;
+          _selectedIndices
+            ..clear()
+            ..addAll(List<int>.generate(detail.items.length, (int i) => i));
+          _busy = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _banner = 'Could not load draft details.';
+        });
+      }
+    }
+  }
+
+  Future<void> _editDraftItem(AiDraftDetail detail, int index) async {
+    final DraftTaskItem current = detail.items[index];
+    String rawTitle = current.title;
+    String rawDesc = current.description ?? '';
+    String rawDue = formatShortIsoDate(current.suggestedDueDate);
+
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Edit Proposed Task'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextFormField(
+                initialValue: rawTitle,
+                decoration: const InputDecoration(labelText: 'Title'),
+                autofocus: true,
+                onChanged: (String v) => rawTitle = v,
+              ),
+              const SizedBox(height: AsodyaSpacing.md),
+              TextFormField(
+                initialValue: rawDesc,
+                minLines: 2,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Description'),
+                onChanged: (String v) => rawDesc = v,
+              ),
+              const SizedBox(height: AsodyaSpacing.md),
+              TextFormField(
+                initialValue: rawDue,
+                decoration: const InputDecoration(
+                  labelText: 'Suggested due date (YYYY-MM-DD)',
+                ),
+                onChanged: (String v) => rawDue = v,
+              ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Save Item',
+            size: AsodyaButtonSize.small,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+
+    final String nextTitle = rawTitle.trim();
+    final String nextDesc = rawDesc.trim();
+    final String nextDue = rawDue.trim();
+
+    if (ok == true && nextTitle.isNotEmpty) {
+      final List<DraftTaskItem> updatedItems =
+          List<DraftTaskItem>.from(detail.items);
+      updatedItems[index] = DraftTaskItem(
+        title: nextTitle,
+        description: nextDesc.isEmpty ? null : nextDesc,
+        suggestedStartDate: current.suggestedStartDate,
+        suggestedDueDate: nextDue.isEmpty ? null : nextDue,
+        sourceExcerpt: current.sourceExcerpt,
+        confidence: current.confidence,
+        priority: current.priority,
+        isImportant: current.isImportant,
+      );
+      await widget.draftsController.updateDraft(
+        detail.summary.id,
+        UpdateDraftRequest(items: updatedItems),
+      );
+    }
+  }
+
+  Future<void> _applySelected(AiDraftDetail detail) async {
+    if (_selectedIndices.isEmpty) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final List<int> indices = _selectedIndices.toList()..sort();
+      final ApplyDraftResult res = await widget.draftsController.acceptDraft(
+        detail.summary.id,
+        workspaceId: widget.workspaceId,
+        selectedIndices: indices,
+      );
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _loadedDetailId = null;
+          _banner =
+              'Created ${res.createdTasks.length} task${res.createdTasks.length == 1 ? '' : 's'} from draft.';
+        });
+        widget.onDraftApplied();
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _banner = 'Could not apply draft.';
+        });
+      }
+    }
+  }
+
+  Future<void> _discard(String draftId) async {
+    setState(() => _busy = true);
+    try {
+      await widget.draftsController.rejectDraft(draftId);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _loadedDetailId = null;
+          _banner = 'Draft discarded.';
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _banner = 'Could not discard draft.';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+
+    return ListenableBuilder(
+      listenable: widget.draftsController,
+      builder: (BuildContext context, Widget? _) {
+        final DraftsController ctrl = widget.draftsController;
+        final List<AiDraftSummary> filtered = _filterStatus == null
+            ? ctrl.drafts
+            : ctrl.drafts
+                .where((AiDraftSummary d) => d.status == _filterStatus)
+                .toList();
+        final AiDraftDetail? activeDetail =
+            ctrl.selectedDraft?.summary.id == _loadedDetailId
+                ? ctrl.selectedDraft
+                : null;
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(AsodyaSpacing.lg),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AsodyaSpacing.contentMaxWidth,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  TasksSectionHeader(
+                    eyebrow: 'AI OUTPUT',
+                    title: 'AI Drafts Inbox',
+                    subtitle:
+                        'Review, edit, apply, or discard tasks extracted from your notes before they enter your workspace.',
+                    trailing: AsodyaButton(
+                      label: 'Refresh',
+                      size: AsodyaButtonSize.small,
+                      variant: AsodyaButtonVariant.secondary,
+                      leading: const AsodyaIcon(AsodyaIcons.refresh, size: 14),
+                      onPressed: () => ctrl.loadDrafts(),
+                    ),
+                  ),
+                  const SizedBox(height: AsodyaSpacing.md),
+                  Wrap(
+                    spacing: AsodyaSpacing.xs,
+                    runSpacing: AsodyaSpacing.xs,
+                    children: <Widget>[
+                      _statusChip('Pending Review', DraftStatus.pendingReview),
+                      _statusChip('Applied', DraftStatus.applied),
+                      _statusChip('Discarded', DraftStatus.discarded),
+                      _statusChip('All', null),
+                    ],
+                  ),
+                  const SizedBox(height: AsodyaSpacing.md),
+                  // Explicit AI07 capability gate notice for complex generation.
+                  AsodyaCard(
+                    maxWidth: 760,
+                    accentEdge: AsodyaAccentEdge.left,
+                    accentColor: tokens.brandCyan,
+                    padding: const EdgeInsets.all(AsodyaSpacing.md),
+                    child: Row(
+                      children: <Widget>[
+                        const AsodyaBadge(
+                          label: 'AI OUTPUT',
+                          tone: AsodyaBadgeTone.info,
+                          uppercase: true,
+                        ),
+                        const SizedBox(width: AsodyaSpacing.md),
+                        Expanded(
+                          child: Text(
+                            'Simple To-Do extraction is active. Complex project and milestone generation stays gated.',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_banner != null) ...<Widget>[
+                    const SizedBox(height: AsodyaSpacing.md),
+                    AsodyaBadge(
+                      label: _banner!,
+                      tone: AsodyaBadgeTone.info,
+                      accentEdge: AsodyaAccentEdge.left,
+                    ),
+                  ],
+                  const SizedBox(height: AsodyaSpacing.lg),
+                  if (ctrl.isLoading && ctrl.drafts.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: AsodyaSpacing.xxl),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (filtered.isEmpty)
+                    AsodyaEmptyState(
+                      state: AsodyaVisualState.emptyTasks,
+                      title: 'AI Drafts inbox is clear',
+                      body:
+                          'Select text in Annotations to generate task drafts for review here.',
+                      primaryActionLabel: 'Refresh Drafts',
+                      onPrimaryAction: () => ctrl.loadDrafts(),
+                    )
+                  else
+                    LayoutBuilder(
+                      builder:
+                          (BuildContext context, BoxConstraints constraints) {
+                        final bool isDesktop = AsodyaSpacing.isDesktop(
+                          constraints.maxWidth.isFinite
+                              ? constraints.maxWidth
+                              : MediaQuery.sizeOf(context).width,
+                        );
+                        final Widget listCol = Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            for (final AiDraftSummary draft in filtered) ...<Widget>[
+                              _buildDraftSummaryCard(
+                                context,
+                                tokens,
+                                textTheme,
+                                draft,
+                                selected: _loadedDetailId == draft.id,
+                              ),
+                              const SizedBox(height: AsodyaSpacing.sm),
+                            ],
+                          ],
+                        );
+
+                        if (activeDetail == null) {
+                          return listCol;
+                        }
+
+                        final Widget detailPane = _buildDraftDetailPane(
+                          context,
+                          tokens,
+                          textTheme,
+                          activeDetail,
+                        );
+
+                        return isDesktop
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Expanded(flex: 2, child: listCol),
+                                  const SizedBox(width: AsodyaSpacing.lg),
+                                  Expanded(flex: 3, child: detailPane),
+                                ],
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  listCol,
+                                  const SizedBox(height: AsodyaSpacing.lg),
+                                  detailPane,
+                                ],
+                              );
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _statusChip(String label, DraftStatus? value) {
+    final bool selected = _filterStatus == value;
+    return AsodyaButton(
+      label: label,
+      size: AsodyaButtonSize.small,
+      variant:
+          selected ? AsodyaButtonVariant.primary : AsodyaButtonVariant.secondary,
+      onPressed: () => setState(() => _filterStatus = value),
+    );
+  }
+
+  Widget _buildDraftSummaryCard(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+    AiDraftSummary draft, {
+    required bool selected,
+  }) {
+    final AsodyaBadgeTone statusTone = switch (draft.status) {
+      DraftStatus.pendingReview => AsodyaBadgeTone.caution,
+      DraftStatus.applied => AsodyaBadgeTone.success,
+      DraftStatus.discarded => AsodyaBadgeTone.neutral,
+      DraftStatus.expired => AsodyaBadgeTone.danger,
+    };
+
+    return AsodyaCard(
+      maxWidth: 560,
+      accentEdge: AsodyaAccentEdge.left,
+      accentColor: selected ? tokens.brandPurple : tokens.brandCyan,
+      borderColor: selected ? tokens.brandPurple : tokens.border,
+      padding: const EdgeInsets.all(AsodyaSpacing.md),
+      onTap: () => _openDraft(draft),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Wrap(
+            spacing: AsodyaSpacing.xs,
+            runSpacing: AsodyaSpacing.xs,
+            children: <Widget>[
+              const AsodyaBadge(
+                label: 'AI OUTPUT',
+                tone: AsodyaBadgeTone.info,
+                uppercase: true,
+              ),
+              AsodyaBadge(label: draft.status.value, tone: statusTone),
+              AsodyaBadge(
+                label: draft.ownerAppId,
+                tone: AsodyaBadgeTone.neutral,
+              ),
+            ],
+          ),
+          const SizedBox(height: AsodyaSpacing.sm),
+          Text(
+            draft.sourceNoteId != null
+                ? 'Draft from note ${draft.sourceNoteId}'
+                : 'Extracted task proposal',
+            style: textTheme.titleSmall?.copyWith(
+              color: tokens.inkPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: AsodyaSpacing.xs),
+          Text(
+            'Expires ${formatShortIsoDate(draft.expiresAt)}',
+            style: textTheme.bodySmall?.copyWith(color: tokens.inkMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDraftDetailPane(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+    AiDraftDetail detail,
+  ) {
+    final bool editable = detail.summary.status.isEditable;
+
+    return AsodyaCard(
+      maxWidth: 680,
+      accentEdge: AsodyaAccentEdge.top,
+      accentColor: tokens.brandPurple,
+      padding: const EdgeInsets.all(AsodyaSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const AsodyaBadge(
+                label: 'AI OUTPUT',
+                tone: AsodyaBadgeTone.info,
+                uppercase: true,
+                accentEdge: AsodyaAccentEdge.left,
+              ),
+              const SizedBox(width: AsodyaSpacing.sm),
+              Expanded(
+                child: Text(
+                  '${detail.items.length} proposed item${detail.items.length == 1 ? '' : 's'}',
+                  style: textTheme.titleMedium?.copyWith(
+                    color: tokens.inkPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (detail.sourceExcerpt != null &&
+              detail.sourceExcerpt!.isNotEmpty) ...<Widget>[
+            const SizedBox(height: AsodyaSpacing.md),
+            Container(
+              padding: const EdgeInsets.all(AsodyaSpacing.md),
+              decoration: BoxDecoration(
+                color: tokens.surfaceL2,
+                borderRadius: AsodyaRadius.controlBorder,
+                border: Border.all(color: tokens.border),
+              ),
+              child: Text(
+                detail.sourceExcerpt!,
+                style: textTheme.bodySmall?.copyWith(color: tokens.inkMuted),
+              ),
+            ),
+          ],
+          const SizedBox(height: AsodyaSpacing.md),
+          for (int i = 0; i < detail.items.length; i++) ...<Widget>[
+            _buildDraftItemRow(
+              context,
+              tokens,
+              textTheme,
+              detail,
+              i,
+              editable: editable,
+            ),
+            const SizedBox(height: AsodyaSpacing.xs),
+          ],
+          if (editable) ...<Widget>[
+            const SizedBox(height: AsodyaSpacing.lg),
+            Divider(height: 1, color: tokens.border),
+            const SizedBox(height: AsodyaSpacing.md),
+            Wrap(
+              spacing: AsodyaSpacing.sm,
+              runSpacing: AsodyaSpacing.sm,
+              alignment: WrapAlignment.end,
+              children: <Widget>[
+                AsodyaButton(
+                  key: AiDraftsView.discardDraftButtonKey,
+                  label: 'Discard Draft',
+                  size: AsodyaButtonSize.small,
+                  variant: AsodyaButtonVariant.danger,
+                  loading: _busy,
+                  onPressed: () => _discard(detail.summary.id),
+                ),
+                AsodyaButton(
+                  key: AiDraftsView.applyDraftButtonKey,
+                  label: 'Apply Selected (${_selectedIndices.length})',
+                  size: AsodyaButtonSize.small,
+                  variant: AsodyaButtonVariant.limeConfirm,
+                  loading: _busy,
+                  onPressed: _selectedIndices.isEmpty
+                      ? null
+                      : () => _applySelected(detail),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDraftItemRow(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+    AiDraftDetail detail,
+    int index, {
+    required bool editable,
+  }) {
+    final DraftTaskItem item = detail.items[index];
+    final bool checked = _selectedIndices.contains(index);
+
+    return Container(
+      padding: const EdgeInsets.all(AsodyaSpacing.sm),
+      decoration: BoxDecoration(
+        color: tokens.surfaceL2,
+        borderRadius: AsodyaRadius.controlBorder,
+        border: Border.all(color: tokens.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Checkbox(
+            value: checked,
+            onChanged: editable
+                ? (bool? next) {
+                    setState(() {
+                      if (next == true) {
+                        _selectedIndices.add(index);
+                      } else {
+                        _selectedIndices.remove(index);
+                      }
+                    });
+                  }
+                : null,
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  item.title,
+                  style: textTheme.titleSmall?.copyWith(
+                    color: tokens.inkPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (item.description != null &&
+                    item.description!.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: AsodyaSpacing.xxs),
+                  Text(
+                    item.description!,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ],
+                if (item.suggestedDueDate != null) ...<Widget>[
+                  const SizedBox(height: AsodyaSpacing.xs),
+                  AsodyaBadge(
+                    label: 'Due ${formatShortIsoDate(item.suggestedDueDate)}',
+                    tone: AsodyaBadgeTone.info,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (editable)
+            IconButton(
+              key: index == 0 ? AiDraftsView.editItemButtonKey : null,
+              tooltip: 'Edit proposed task',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _editDraftItem(detail, index),
+              icon: AsodyaIcon(
+                AsodyaIcons.edit,
+                size: 14,
+                color: tokens.inkMuted,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
