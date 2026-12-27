@@ -66,7 +66,7 @@ jobs:
           fi
           test -d "$APP_PATH"
           lipo "$APP_PATH/Contents/MacOS/Tasks" -verify_arch x86_64 arm64
-          python3 scripts/ensure_macos_monterey_compat.py "$APP_PATH" --max-minos 12.0
+          python3 scripts/ensure_macos_monterey_compat.py "$APP_PATH" "$GITHUB_WORKSPACE"
           codesign --force --deep --sign - --entitlements macos/Runner/Release.entitlements "$APP_PATH"
           mkdir -p dist
           bash scripts/package_macos_dmg.sh "$APP_PATH" dist/tasks-macos-universal.dmg
