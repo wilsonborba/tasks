@@ -116,6 +116,15 @@ class _FakeAuthRepo implements AuthRepository {
         entries: const <DownloadPlatform, PlatformReleaseLookup>{},
         releasesPageUri: Uri.parse('https://github.com/wilsonborba/tasks/releases'),
       );
+
+  @override
+  Future<PlatformReleaseLookup> checkDesktopUpdate(
+    DownloadPlatform platform,
+  ) async =>
+      PlatformReleaseLookup(
+        platform: platform,
+        status: ReleaseLookupStatus.unavailable,
+      );
 }
 
 class _FakeWorkspacesRepo implements WorkspacesRepository {

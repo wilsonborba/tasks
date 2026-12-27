@@ -192,6 +192,8 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
         onNavigateRoute: widget.router.navigateTo,
         onSignOut: _handleSignOut,
         avatarImageProviderOverride: widget.avatarImageProviderOverride,
+        isWebOverride: widget.router.isWeb,
+        targetPlatformOverride: widget.router.targetPlatform,
       );
     }
 
@@ -321,6 +323,8 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
         onNavigateRoute: _navigateToRoute,
         onSignOut: _handleSignOut,
         avatarImageProviderOverride: widget.avatarImageProviderOverride,
+        isWebOverride: widget.router.isWeb,
+        targetPlatformOverride: widget.router.targetPlatform,
         initialTaskId: route.focusedTaskId,
         initialDraftId: route.focusedDraftId,
         initialSectionId: route.opensDrafts ? 'drafts' : null,

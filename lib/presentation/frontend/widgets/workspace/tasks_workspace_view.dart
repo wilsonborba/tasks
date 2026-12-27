@@ -2,6 +2,7 @@
 library;
 
 import 'package:asodya_ui/asodya_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/i18n/tasks_strings.dart';
@@ -11,6 +12,7 @@ import '../../../../domain/models/auth_models.dart';
 import '../../../../domain/models/task_models.dart';
 import '../../../../domain/models/workspace_models.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
+import '../../components/tasks_common_widgets.dart';
 import '../../handlers/preferences_controller.dart';
 import '../../handlers/tasks_ui_formatters.dart';
 import 'ai_drafts_view.dart';
@@ -38,6 +40,8 @@ class TasksWorkspaceView extends StatefulWidget {
     required this.onNavigateRoute,
     required this.onSignOut,
     this.avatarImageProviderOverride,
+    this.isWebOverride,
+    this.targetPlatformOverride,
     this.initialTaskId,
     this.initialDraftId,
     this.initialSectionId,
@@ -47,6 +51,13 @@ class TasksWorkspaceView extends StatefulWidget {
       ValueKey<String>('tasks_workspace_switcher');
   static const Key createWorkspaceButtonKey =
       ValueKey<String>('tasks_create_workspace_button');
+  static const Key checkForUpdatesButtonKey =
+      ValueKey<String>('tasks_check_for_updates_button');
+  static const Key updateDialogKey =
+      ValueKey<String>('tasks_update_dialog');
+  static const Key updateDownloadButtonKey =
+      ValueKey<String>('tasks_update_download_button');
+  static const String allWorkspacesFilterValue = '__all_workspaces__';
 
   final AppSettings settings;
   final AppVersionInfo versionInfo;
@@ -61,6 +72,8 @@ class TasksWorkspaceView extends StatefulWidget {
   final ValueChanged<String> onNavigateRoute;
   final VoidCallback onSignOut;
   final ImageProvider? avatarImageProviderOverride;
+  final bool? isWebOverride;
+  final TargetPlatform? targetPlatformOverride;
   final String? initialTaskId;
   final String? initialDraftId;
   final String? initialSectionId;
@@ -71,6 +84,7 @@ class TasksWorkspaceView extends StatefulWidget {
 
 class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
   late String _activeSectionId;
+  String? _workspaceFilterId;
   String _searchQuery = '';
   String? _openedDeepLinkTaskSheetId;
   final TextEditingController _searchController = TextEditingController();
@@ -85,7 +99,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
         widget.initialSectionId!.trim().isNotEmpty) {
       _activeSectionId = widget.initialSectionId!.trim();
     } else {
-      _activeSectionId = 'today';
+      _activeSectionId = 'all';
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrapWorkspace());
   }
@@ -140,11 +154,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
 
     final String? wsId = widget.workspacesController.activeWorkspaceId;
     await Future.wait<void>(<Future<void>>[
-      widget.tasksController.loadSmartView(
-        SmartView.myDay,
-        workspaceId: wsId,
-        referenceDate: DateTime.now().toUtc(),
-      ),
+      _loadSectionTasks(_activeSectionId, workspaceFilterId: _workspaceFilterId),
       widget.planningController.loadAll(workspaceId: wsId),
       widget.draftsController.loadDrafts(),
     ]);
@@ -192,18 +202,55 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
     }
   }
 
-  Future<void> _switchWorkspace(String workspaceId) async {
+  Future<void> _loadSectionTasks(
+    String sectionId, {
+    required String? workspaceFilterId,
+  }) async {
+    if (sectionId == 'all') {
+      await widget.tasksController.loadSmartView(
+        SmartView.all,
+        workspaceId: workspaceFilterId,
+      );
+    } else if (sectionId == 'today') {
+      await widget.tasksController.loadSmartView(
+        SmartView.myDay,
+        workspaceId: workspaceFilterId,
+        referenceDate: DateTime.now().toUtc(),
+      );
+    } else if (sectionId == 'week') {
+      await widget.tasksController.loadHorizonView(
+        TaskHorizon.week,
+        workspaceId: workspaceFilterId,
+      );
+    } else if (sectionId == 'horizons') {
+      await widget.tasksController.loadHorizonView(
+        TaskHorizon.month,
+        workspaceId: workspaceFilterId,
+      );
+    } else if (sectionId == 'board') {
+      await widget.tasksController.loadSmartView(
+        SmartView.all,
+        workspaceId: workspaceFilterId,
+      );
+    }
+  }
+
+  Future<void> _switchWorkspace(String selection) async {
     widget.tasksController.clearSelectedTask();
-    await widget.workspacesController.selectWorkspace(workspaceId);
+    if (selection == TasksWorkspaceView.allWorkspacesFilterValue) {
+      setState(() => _workspaceFilterId = null);
+      await _loadSectionTasks(_activeSectionId, workspaceFilterId: null);
+      return;
+    }
+
+    setState(() => _workspaceFilterId = selection);
+    await widget.workspacesController.selectWorkspace(selection);
     if (!mounted) {
       return;
     }
     await Future.wait<void>(<Future<void>>[
-      widget.tasksController.loadSmartView(
-        widget.tasksController.activeSmartView,
-        workspaceId: workspaceId,
-      ),
-      widget.planningController.loadAll(workspaceId: workspaceId),
+      _loadSectionTasks(_activeSectionId, workspaceFilterId: selection),
+      widget.planningController.loadAll(workspaceId: selection),
     ]);
   }
 
@@ -375,29 +422,15 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
     }
   }
 
-  void _selectSection(String id, String workspaceId) {
+  void _selectSection(String id) {
     setState(() => _activeSectionId = id);
-    if (id == 'today') {
-      widget.tasksController.loadSmartView(
-        SmartView.myDay,
-        workspaceId: workspaceId,
-        referenceDate: DateTime.now().toUtc(),
-      );
-    } else if (id == 'week') {
-      widget.tasksController.loadHorizonView(
-        TaskHorizon.week,
-        workspaceId: workspaceId,
-      );
-    } else if (id == 'horizons') {
-      widget.tasksController.loadHorizonView(
-        TaskHorizon.month,
-        workspaceId: workspaceId,
-      );
-    }
+    _loadSectionTasks(id, workspaceFilterId: _workspaceFilterId);
   }
 
   String _sectionTitle(TasksStrings copy) {
     switch (_activeSectionId) {
+      case 'all':
+        return copy.headerAllTasks;
       case 'week':
         return copy.headerWeek;
       case 'horizons':
@@ -413,9 +446,64 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
     }
   }
 
+  DownloadPlatform? get _desktopUpdatePlatform {
+    final bool isWeb = widget.isWebOverride ?? kIsWeb;
+    if (isWeb) {
+      return null;
+    }
+    final TargetPlatform platform =
+        widget.targetPlatformOverride ?? defaultTargetPlatform;
+    if (platform == TargetPlatform.macOS) {
+      return DownloadPlatform.macos;
+    }
+    if (platform == TargetPlatform.linux) {
+      return DownloadPlatform.linux;
+    }
+    return null;
+  }
+
+  Future<void> _showUpdateCheckDialog(
+    DownloadPlatform platform,
+    TasksStrings copy,
+  ) {
+    return showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) => _TasksUpdateDialog(
+        platform: platform,
+        settings: widget.settings,
+        versionInfo: widget.versionInfo,
+        authController: widget.authController,
+        strings: copy,
+        onOpenUri: widget.onOpenUri,
+      ),
+    );
+  }
+
+  Widget _buildCheckUpdatesButton(
+    TasksStrings copy,
+    DownloadPlatform platform, {
+    required bool closeDrawer,
+  }) {
+    return AsodyaButton(
+      key: TasksWorkspaceView.checkForUpdatesButtonKey,
+      label: copy.checkForUpdatesLabel,
+      size: AsodyaButtonSize.small,
+      variant: AsodyaButtonVariant.secondary,
+      expand: true,
+      leading: const AsodyaIcon(AsodyaIcons.download, size: 14),
+      onPressed: () {
+        if (closeDrawer) {
+          Navigator.of(context).maybePop();
+        }
+        _showUpdateCheckDialog(platform, copy);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final Brightness brightness = Theme.of(context).brightness;
+    final DownloadPlatform? updatePlatform = _desktopUpdatePlatform;
 
     return ListenableBuilder(
       listenable: Listenable.merge(<Listenable>[
@@ -430,6 +518,9 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
         final TasksStrings copy = TasksStrings.forCode(languageCode);
         final Workspace? activeWs = widget.workspacesController.activeWorkspace;
         final String workspaceId = activeWs?.id ?? 'personal';
+        final bool showingAllWorkspaces =
+            _workspaceFilterId == null &&
+            widget.workspacesController.workspaces.length > 1;
         final int pendingDrafts = widget.draftsController.pendingDrafts.length;
         final int openTaskCount =
             widget.tasksController.tasks
@@ -444,11 +535,17 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                 title: copy.sectionPlanning,
                 items: <AsodyaWorkspaceNavItem>[
                   AsodyaWorkspaceNavItem(
+                    id: 'all',
+                    label: copy.navAllTasks,
+                    icon: AsodyaIcons.list,
+                    badgeLabel: openTaskCount > 0 ? '$openTaskCount' : null,
+                    showInMobileBottomBar: true,
+                  ),
+                  AsodyaWorkspaceNavItem(
                     id: 'today',
                     label: copy.navToday,
                     icon: AsodyaIcons.calendar,
-                    badgeLabel: openTaskCount > 0 ? '$openTaskCount' : null,
-                    showInMobileBottomBar: true,
+                    showInMobileBottomBar: false,
                   ),
                   AsodyaWorkspaceNavItem(
                     id: 'week',
@@ -508,7 +605,9 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
             widget.tasksController.isLoading;
         final String? syncError = widget.tasksController.errorMessage;
         final AsodyaSidebarStatusCard statusCard = AsodyaSidebarStatusCard(
-          title: activeWs?.name ?? copy.personalLabel,
+          title: showingAllWorkspaces
+              ? copy.allWorkspacesLabel
+              : (activeWs?.name ?? copy.personalLabel),
           subtitle:
               syncError != null
                   ? copy.syncAttentionLabel
@@ -555,6 +654,20 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
               avatarUrlOverride: avatarOverride,
               avatarImageProviderOverride: widget.avatarImageProviderOverride,
               sidebarHeaderExtra: _buildWorkspaceSwitcher(context, copy),
+              sidebarPreferencesExtra: updatePlatform == null
+                  ? null
+                  : _buildCheckUpdatesButton(
+                      copy,
+                      updatePlatform,
+                      closeDrawer: false,
+                    ),
+              drawerPreferencesExtra: updatePlatform == null
+                  ? null
+                  : _buildCheckUpdatesButton(
+                      copy,
+                      updatePlatform,
+                      closeDrawer: true,
+                    ),
               searchController: _searchController,
               searchHint: isDesktop
                   ? copy.searchDesktopHint
@@ -587,7 +700,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                     )
                   : null,
               onSelectItem: (AsodyaWorkspaceNavItem item) =>
-                  _selectSection(item.id, workspaceId),
+                  _selectSection(item.id),
               onLogoTap: () => widget.onNavigateRoute('/'),
               onOpenUri: widget.onOpenUri,
               onToggleTheme: () =>
@@ -604,7 +717,13 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
   Widget _buildWorkspaceSwitcher(BuildContext context, TasksStrings copy) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
     final List<Workspace> workspaces = widget.workspacesController.workspaces;
-    final String? activeId = widget.workspacesController.activeWorkspaceId;
+    final bool hasMultiple = workspaces.length > 1;
+    final String selectedValue = _workspaceFilterId != null &&
+            workspaces.any((Workspace w) => w.id == _workspaceFilterId)
+        ? _workspaceFilterId!
+        : (hasMultiple
+            ? TasksWorkspaceView.allWorkspacesFilterValue
+            : (workspaces.isEmpty ? '' : workspaces.first.id));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -639,9 +758,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
         else
           DropdownButtonFormField<String>(
             key: TasksWorkspaceView.workspaceSwitcherKey,
-            initialValue: workspaces.any((Workspace w) => w.id == activeId)
-                ? activeId
-                : workspaces.first.id,
+            initialValue: selectedValue,
             isExpanded: true,
             decoration: const InputDecoration(
               isDense: true,
@@ -650,32 +767,40 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                 vertical: AsodyaSpacing.xs,
               ),
             ),
-            items: workspaces
-                .map(
-                  (Workspace ws) => DropdownMenuItem<String>(
-                    value: ws.id,
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            ws.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: AsodyaSpacing.xs),
-                        Text(
-                          workspaceKindLabel(ws.kind),
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(color: tokens.inkMuted),
-                        ),
-                      ],
-                    ),
+            items: <DropdownMenuItem<String>>[
+              if (hasMultiple)
+                DropdownMenuItem<String>(
+                  value: TasksWorkspaceView.allWorkspacesFilterValue,
+                  child: Text(
+                    copy.allWorkspacesLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                )
-                .toList(),
+                ),
+              for (final Workspace ws in workspaces)
+                DropdownMenuItem<String>(
+                  value: ws.id,
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          ws.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: AsodyaSpacing.xs),
+                      Text(
+                        workspaceKindLabel(ws.kind),
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelSmall
+                            ?.copyWith(color: tokens.inkMuted),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
             onChanged: (String? next) {
               if (next != null) {
                 _switchWorkspace(next);
@@ -710,19 +835,204 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
           draftsController: widget.draftsController,
           searchQuery: _searchQuery,
           initialDraftId: widget.initialDraftId,
-          onDraftApplied: () => widget.tasksController.loadSmartView(
-            widget.tasksController.activeSmartView,
-            workspaceId: workspaceId,
+          onDraftApplied: () => _loadSectionTasks(
+            _activeSectionId,
+            workspaceFilterId: _workspaceFilterId,
           ),
         );
       default:
         return TasksHorizonListView(
           workspaceId: workspaceId,
+          filterWorkspaceId: _workspaceFilterId,
           tasksController: widget.tasksController,
           planningController: widget.planningController,
           searchQuery: _searchQuery,
           onInspectTask: (TaskSummary t) => _inspectTask(t, isDesktop),
         );
     }
+  }
+}
+
+class _TasksUpdateDialog extends StatefulWidget {
+  const _TasksUpdateDialog({
+    required this.platform,
+    required this.settings,
+    required this.versionInfo,
+    required this.authController,
+    required this.strings,
+    required this.onOpenUri,
+  });
+
+  final DownloadPlatform platform;
+  final AppSettings settings;
+  final AppVersionInfo versionInfo;
+  final AuthStateController authController;
+  final TasksStrings strings;
+  final ValueChanged<Uri> onOpenUri;
+
+  @override
+  State<_TasksUpdateDialog> createState() => _TasksUpdateDialogState();
+}
+
+class _TasksUpdateDialogState extends State<_TasksUpdateDialog> {
+  bool _checking = true;
+  PlatformReleaseLookup? _lookup;
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    setState(() => _checking = true);
+    final PlatformReleaseLookup result =
+        await widget.authController.checkDesktopUpdate(widget.platform);
+    if (mounted) {
+      setState(() {
+        _lookup = result;
+        _checking = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final TasksStrings copy = widget.strings;
+    final ReleaseAssetMetadata? asset = _lookup?.asset;
+    final bool available =
+        _lookup?.status == ReleaseLookupStatus.available && asset != null;
+    final bool hasNewer = available &&
+        isRemoteVersionNewer(
+          currentVersion: widget.versionInfo.version,
+          latestVersion: asset.version,
+        );
+
+    return AlertDialog(
+      key: TasksWorkspaceView.updateDialogKey,
+      title: Text(copy.updateDialogTitle),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                copy.currentVersionLine(widget.versionInfo.version),
+                style: textTheme.bodyMedium?.copyWith(color: tokens.inkMuted),
+              ),
+              const SizedBox(height: AsodyaSpacing.md),
+              if (_checking)
+                Row(
+                  children: <Widget>[
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: AsodyaSpacing.sm),
+                    Expanded(child: Text(copy.checkingForUpdatesLabel)),
+                  ],
+                )
+              else if (!available)
+                Text(
+                  copy.updateCheckFailedLabel,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: tokens.semantic.warning.accent,
+                  ),
+                )
+              else if (hasNewer) ...<Widget>[
+                AsodyaBadge(
+                  label: copy.updateAvailableLabel(asset.version),
+                  tone: AsodyaBadgeTone.info,
+                ),
+                const SizedBox(height: AsodyaSpacing.sm),
+                Wrap(
+                  spacing: AsodyaSpacing.xs,
+                  runSpacing: AsodyaSpacing.xs,
+                  children: <Widget>[
+                    AsodyaBadge(
+                      label: asset.filename,
+                      tone: AsodyaBadgeTone.neutral,
+                    ),
+                    AsodyaBadge(
+                      label: formatByteSize(asset.sizeBytes),
+                      tone: AsodyaBadgeTone.neutral,
+                    ),
+                  ],
+                ),
+                if (asset.sha256 != null &&
+                    asset.sha256!.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: AsodyaSpacing.md),
+                  CommandCopyBox(
+                    label: 'SHA-256 checksum',
+                    value: asset.sha256!,
+                    copyMessage: 'SHA-256 checksum copied.',
+                  ),
+                ],
+                if (widget.platform == DownloadPlatform.linux) ...<Widget>[
+                  const SizedBox(height: AsodyaSpacing.md),
+                  CommandCopyBox(
+                    label: 'Terminal install command',
+                    value: asset.installCommand ??
+                        widget.settings.linuxInstallCommand,
+                    copyMessage: 'Linux install command copied.',
+                  ),
+                ],
+              ] else ...<Widget>[
+                AsodyaBadge(
+                  label: copy.updateUpToDateLabel,
+                  tone: AsodyaBadgeTone.success,
+                ),
+                const SizedBox(height: AsodyaSpacing.sm),
+                Text(
+                  '${asset.filename} (v${asset.version})',
+                  style: textTheme.bodySmall?.copyWith(color: tokens.inkMuted),
+                ),
+                if (asset.sha256 != null &&
+                    asset.sha256!.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: AsodyaSpacing.md),
+                  CommandCopyBox(
+                    label: 'SHA-256 checksum',
+                    value: asset.sha256!,
+                    copyMessage: 'SHA-256 checksum copied.',
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        if (!_checking && !available)
+          AsodyaButton(
+            label: copy.retryLabel,
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: _check,
+          ),
+        if (!_checking && hasNewer)
+          AsodyaButton(
+            key: TasksWorkspaceView.updateDownloadButtonKey,
+            label: copy.updateNowLabel,
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.primary,
+            leading: const AsodyaIcon(AsodyaIcons.download, size: 14),
+            onPressed: () {
+              widget.onOpenUri(asset.downloadUrl);
+              Navigator.of(context).pop();
+            },
+          ),
+        AsodyaButton(
+          label: copy.closeLabel,
+          size: AsodyaButtonSize.small,
+          variant: AsodyaButtonVariant.secondary,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+    );
   }
 }

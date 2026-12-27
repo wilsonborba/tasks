@@ -656,6 +656,14 @@ class TasksApiClient {
     return env.data;
   }
 
+  /// Alias for cross-workspace aggregation via `GET /tasks`.
+  Future<TaskPage> listTasks([TaskListQuery? query]) =>
+      listUnifiedTasks(query);
+
+  /// Alias for cross-workspace aggregation via `GET /tasks`.
+  Future<TaskPage> listCrossWorkspaceTasks([TaskListQuery? query]) =>
+      listUnifiedTasks(query);
+
   Future<TaskPage> listWorkspaceTasks(
     String workspaceId, [
     TaskListQuery? query,

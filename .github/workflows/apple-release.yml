@@ -67,15 +67,10 @@ jobs:
             APP_PATH="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -n 1)"
           fi
           test -d "$APP_PATH"
-          APP_NAME="$(basename "$APP_PATH")"
-          STAGE=".cache/dmg-stage"
-          rm -rf "$STAGE"
-          mkdir -p "$STAGE"
-          ditto "$APP_PATH" "$STAGE/$APP_NAME"
-          ln -s /Applications "$STAGE/Applications"
-          hdiutil create -volname "Tasks" -srcfolder "$STAGE" -ov -format UDZO dist/tasks-macos-universal.dmg
-          hdiutil verify dist/tasks-macos-universal.dmg
-          rm -rf "$STAGE"
+          lipo "$APP_PATH/Contents/MacOS/Tasks" -verify_arch x86_64 arm64
+          codesign --force --deep --sign - "$APP_PATH"
+          mkdir -p dist
+          bash scripts/package_macos_dmg.sh "$APP_PATH" dist/tasks-macos-universal.dmg
 
       - name: Build unsigned iOS release bundle
         run: flutter build ios --release --no-codesign
