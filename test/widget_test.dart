@@ -439,6 +439,10 @@ class _FakePlanningRepo implements PlanningRepository {
   Future<void> deleteGoal(String goalId) async {}
 
   @override
+  Future<List<GoalLink>> listGoalLinks(String goalId) async =>
+      const <GoalLink>[];
+
+  @override
   Future<GoalLink> addGoalLink({
     required String goalId,
     required GoalTargetType targetType,
@@ -499,6 +503,12 @@ class _FakePlanningRepo implements PlanningRepository {
         userRoleId: userRoleId,
         createdAt: '2026-12-27T00:00:00Z',
       );
+
+  @override
+  Future<void> removeRoleBinding({
+    required RoleTargetType targetType,
+    required String targetId,
+  }) async {}
 
   @override
   Future<List<RolePlanningBucket>> getPlanningByRole({

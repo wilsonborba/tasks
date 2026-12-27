@@ -232,6 +232,10 @@ class WorkspacesController extends ChangeNotifier {
   List<Project> _projects = const <Project>[];
   List<ListGroup> _listGroups = const <ListGroup>[];
   List<TaskList> _lists = const <TaskList>[];
+  final Map<String, List<Project>> _projectsByWorkspace =
+      <String, List<Project>>{};
+  final Map<String, List<TaskList>> _listsByWorkspace =
+      <String, List<TaskList>>{};
   List<WorkflowFlag> _workflowFlags = const <WorkflowFlag>[];
   List<Tag> _tags = const <Tag>[];
   bool _loading = false;
@@ -254,6 +258,18 @@ class WorkspacesController extends ChangeNotifier {
   List<Project> get projects => _projects;
   List<ListGroup> get listGroups => _listGroups;
   List<TaskList> get lists => _lists;
+  List<Project> projectsFor(String workspaceId) =>
+      _projectsByWorkspace[workspaceId] ??
+      (_activeWorkspaceId == workspaceId ? _projects : const <Project>[]);
+  List<TaskList> listsFor(String workspaceId) =>
+      _listsByWorkspace[workspaceId] ??
+      (_activeWorkspaceId == workspaceId ? _lists : const <TaskList>[]);
+  List<Project> get allProjects => _projectsByWorkspace.values
+      .expand((List<Project> items) => items)
+      .toList(growable: false);
+  List<TaskList> get allLists => _listsByWorkspace.values
+      .expand((List<TaskList> items) => items)
+      .toList(growable: false);
   List<WorkflowFlag> get workflowFlags => _workflowFlags;
   List<Tag> get tags => _tags;
   bool get isLoading => _loading;
@@ -302,6 +318,8 @@ class WorkspacesController extends ChangeNotifier {
       _projects = List<Project>.unmodifiable(loaded[0] as List<Project>);
       _listGroups = List<ListGroup>.unmodifiable(loaded[1] as List<ListGroup>);
       _lists = List<TaskList>.unmodifiable(loaded[2] as List<TaskList>);
+      _projectsByWorkspace[workspaceId] = _projects;
+      _listsByWorkspace[workspaceId] = _lists;
       _workflowFlags = List<WorkflowFlag>.unmodifiable(
         loaded[3] as List<WorkflowFlag>,
       );
@@ -311,6 +329,28 @@ class WorkspacesController extends ChangeNotifier {
     } finally {
       _loading = false;
       notifyListeners();
+    }
+  }
+
+  /// Ensures projects and lists for [workspaceId] are cached without switching
+  /// the active workspace selection.
+  Future<void> ensureWorkspaceLoaded(String workspaceId) async {
+    if (_projectsByWorkspace.containsKey(workspaceId) &&
+        _listsByWorkspace.containsKey(workspaceId)) {
+      return;
+    }
+    try {
+      final List<Object> loaded = await Future.wait<Object>(<Future<Object>>[
+        _repository.listProjects(workspaceId),
+        _repository.listLists(workspaceId),
+      ]);
+      _projectsByWorkspace[workspaceId] =
+          List<Project>.unmodifiable(loaded[0] as List<Project>);
+      _listsByWorkspace[workspaceId] =
+          List<TaskList>.unmodifiable(loaded[1] as List<TaskList>);
+      notifyListeners();
+    } catch (_) {
+      // Optional preload falls back cleanly in stubs or offline mode.
     }
   }
 
@@ -331,6 +371,7 @@ class WorkspacesController extends ChangeNotifier {
     }
     final Project created = await _repository.createProject(wsId, request);
     _projects = List<Project>.unmodifiable(<Project>[..._projects, created]);
+    _projectsByWorkspace[wsId] = _projects;
     notifyListeners();
     return created;
   }
@@ -342,6 +383,7 @@ class WorkspacesController extends ChangeNotifier {
     }
     final TaskList created = await _repository.createList(wsId, request);
     _lists = List<TaskList>.unmodifiable(<TaskList>[..._lists, created]);
+    _listsByWorkspace[wsId] = _lists;
     notifyListeners();
     return created;
   }
@@ -757,6 +799,8 @@ class PlanningController extends ChangeNotifier {
   final PlanningRepository _repository;
 
   List<GoalSummary> _goals = const <GoalSummary>[];
+  final Map<String, List<GoalLink>> _goalLinksByGoal =
+      <String, List<GoalLink>>{};
   List<UserRole> _roles = const <UserRole>[];
   List<UserRoleBinding> _bindings = const <UserRoleBinding>[];
   List<RolePlanningBucket> _roleBuckets = const <RolePlanningBucket>[];
@@ -764,6 +808,68 @@ class PlanningController extends ChangeNotifier {
   String? _errorMessage;
 
   List<GoalSummary> get goals => _goals;
+  List<GoalLink> linksForGoal(String goalId) =>
+      _goalLinksByGoal[goalId] ?? const <GoalLink>[];
+  List<GoalSummary> goalsLinkedTo(GoalTargetType targetType, String targetId) {
+    return _goals
+        .where(
+          (GoalSummary g) => (_goalLinksByGoal[g.id] ?? const <GoalLink>[])
+              .any(
+                (GoalLink l) =>
+                    l.targetType == targetType && l.targetId == targetId,
+              ),
+        )
+        .toList(growable: false);
+  }
+
+  UserRoleBinding? directRoleBinding(
+    RoleTargetType targetType,
+    String targetId,
+  ) {
+    for (final UserRoleBinding b in _bindings) {
+      if (b.targetType == targetType && b.targetId == targetId) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  UserRole? roleById(String? roleId) {
+    if (roleId == null || roleId.isEmpty) {
+      return null;
+    }
+    for (final UserRole r in _roles) {
+      if (r.id == roleId) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  /// Resolves the effective Life Role for [task] (direct task binding first,
+  /// then list, project, or workspace binding).
+  ({UserRole role, RoleTargetType source})? effectiveRoleForTask(
+    TaskSummary task,
+  ) {
+    final List<(RoleTargetType, String?)> chain = <(RoleTargetType, String?)>[
+      (RoleTargetType.task, task.id),
+      (RoleTargetType.list, task.listId),
+      (RoleTargetType.project, task.projectId),
+      (RoleTargetType.workspace, task.workspaceId),
+    ];
+    for (final (RoleTargetType kind, String? id) in chain) {
+      if (id == null || id.isEmpty) continue;
+      final UserRoleBinding? b = directRoleBinding(kind, id);
+      if (b != null) {
+        final UserRole? r = roleById(b.userRoleId);
+        if (r != null) {
+          return (role: r, source: kind);
+        }
+      }
+    }
+    return null;
+  }
+
   List<UserRole> get roles => _roles;
   List<UserRoleBinding> get bindings => _bindings;
   List<RolePlanningBucket> get roleBuckets => _roleBuckets;
@@ -800,6 +906,7 @@ class PlanningController extends ChangeNotifier {
       _roleBuckets = List<RolePlanningBucket>.unmodifiable(
         results[3] as List<RolePlanningBucket>,
       );
+      await _hydrateGoalLinks(_goals);
     } on ApiException catch (error) {
       _errorMessage = error.text;
     } finally {
@@ -836,6 +943,23 @@ class PlanningController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _hydrateGoalLinks(List<GoalSummary> goals) async {
+    if (goals.isEmpty) {
+      _goalLinksByGoal.clear();
+      return;
+    }
+    await Future.wait<void>(
+      goals.map((GoalSummary g) async {
+        try {
+          final List<GoalLink> links = await _repository.listGoalLinks(g.id);
+          _goalLinksByGoal[g.id] = List<GoalLink>.unmodifiable(links);
+        } catch (_) {
+          _goalLinksByGoal.putIfAbsent(g.id, () => const <GoalLink>[]);
+        }
+      }),
+    );
+  }
+
   Future<GoalLink> linkGoalTarget({
     required String goalId,
     required GoalTargetType targetType,
@@ -846,8 +970,36 @@ class PlanningController extends ChangeNotifier {
       targetType: targetType,
       targetId: targetId,
     );
+    final List<GoalLink> existing = List<GoalLink>.from(
+      _goalLinksByGoal[goalId] ?? const <GoalLink>[],
+    );
+    existing.removeWhere(
+      (GoalLink l) => l.targetType == targetType && l.targetId == targetId,
+    );
+    existing.add(link);
+    _goalLinksByGoal[goalId] = List<GoalLink>.unmodifiable(existing);
     notifyListeners();
     return link;
+  }
+
+  Future<void> unlinkGoalTarget({
+    required String goalId,
+    required GoalTargetType targetType,
+    required String targetId,
+  }) async {
+    await _repository.removeGoalLink(
+      goalId: goalId,
+      targetType: targetType,
+      targetId: targetId,
+    );
+    final List<GoalLink> existing = List<GoalLink>.from(
+      _goalLinksByGoal[goalId] ?? const <GoalLink>[],
+    );
+    existing.removeWhere(
+      (GoalLink l) => l.targetType == targetType && l.targetId == targetId,
+    );
+    _goalLinksByGoal[goalId] = List<GoalLink>.unmodifiable(existing);
+    notifyListeners();
   }
 
   Future<UserRole> createRole({required String name, String? description}) async {
@@ -891,6 +1043,23 @@ class PlanningController extends ChangeNotifier {
     _bindings = List<UserRoleBinding>.unmodifiable(filtered);
     notifyListeners();
     return binding;
+  }
+
+  Future<void> unbindRole({
+    required RoleTargetType targetType,
+    required String targetId,
+  }) async {
+    await _repository.removeRoleBinding(
+      targetType: targetType,
+      targetId: targetId,
+    );
+    _bindings = List<UserRoleBinding>.unmodifiable(
+      _bindings.where(
+        (UserRoleBinding b) =>
+            !(b.targetType == targetType && b.targetId == targetId),
+      ),
+    );
+    notifyListeners();
   }
 }
 

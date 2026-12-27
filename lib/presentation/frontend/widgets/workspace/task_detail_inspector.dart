@@ -1,5 +1,5 @@
-/// Adaptive Task Detail Inspector for Desktop secondary pane and Mobile/Tablet
-/// modal sheets.
+/// Adaptive Task Detail Inspector for Desktop secondary pane, full-workspace
+/// expanded editor mode, and Mobile/Tablet modal sheets.
 library;
 
 import 'package:asodya_ui/asodya_ui.dart';
@@ -7,15 +7,18 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/api_envelope.dart';
 import '../../../../core/settings.dart';
+import '../../../../domain/models/planning_models.dart';
 import '../../../../domain/models/schedule_models.dart';
 import '../../../../domain/models/task_models.dart';
+import '../../../../domain/models/workspace_models.dart';
 import '../../../../domain/services/recurrence_engine.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
 import '../../handlers/tasks_ui_formatters.dart';
 import 'public_share_sheet.dart';
 import 'recurrence_builder_sheet.dart';
 
-/// Displays full task metadata, subtasks checklist, schedule/recurrence,
+/// Displays full task metadata, workspace/project/list/parent organization,
+/// Life Role binding, Goal links, subtasks checklist, schedule/recurrence,
 /// reminders, and opt-in public share controls.
 class TaskDetailInspector extends StatefulWidget {
   const TaskDetailInspector({
@@ -26,9 +29,25 @@ class TaskDetailInspector extends StatefulWidget {
     required this.workspaceAllowsPublicSharing,
     required this.onClose,
     required this.onOpenPublicRoute,
+    this.workspacesController,
+    this.planningController,
+    this.expanded = false,
+    this.onToggleExpand,
   });
 
   static const Key inspectorKey = ValueKey<String>('task_detail_inspector');
+  static const Key expandButtonKey =
+      ValueKey<String>('task_inspector_expand_button');
+  static const Key workspaceDropdownKey =
+      ValueKey<String>('task_inspector_workspace_dropdown');
+  static const Key projectDropdownKey =
+      ValueKey<String>('task_inspector_project_dropdown');
+  static const Key listDropdownKey =
+      ValueKey<String>('task_inspector_list_dropdown');
+  static const Key parentTaskDropdownKey =
+      ValueKey<String>('task_inspector_parent_task_dropdown');
+  static const Key roleDropdownKey =
+      ValueKey<String>('task_inspector_role_dropdown');
   static const Key subtaskInputKey =
       ValueKey<String>('task_inspector_subtask_input');
   static const Key addSubtaskButtonKey =
@@ -47,7 +66,11 @@ class TaskDetailInspector extends StatefulWidget {
   final TaskDetail task;
   final AppSettings settings;
   final TasksController tasksController;
+  final WorkspacesController? workspacesController;
+  final PlanningController? planningController;
   final bool workspaceAllowsPublicSharing;
+  final bool expanded;
+  final VoidCallback? onToggleExpand;
   final VoidCallback onClose;
   final ValueChanged<String> onOpenPublicRoute;
 
@@ -60,11 +83,16 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
   late TextEditingController _descriptionController;
   late TextEditingController _dueDateController;
   late TextEditingController _subtaskController;
+  late String _workspaceId;
+  String? _projectId;
+  String? _listId;
+  String? _parentTaskId;
   late TaskStatus _status;
   late int _priority;
   late bool _isImportant;
   TaskHorizon? _horizon;
   bool _saving = false;
+  bool _updatingLinks = false;
   String? _feedback;
   bool _feedbackIsError = false;
 
@@ -96,6 +124,10 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
     _descriptionController.text = detail.description ?? '';
     _dueDateController.text = formatShortIsoDate(detail.summary.dueDate);
     _subtaskController.clear();
+    _workspaceId = detail.summary.workspaceId;
+    _projectId = detail.summary.projectId;
+    _listId = detail.summary.listId;
+    _parentTaskId = detail.summary.parentTaskId;
     _status = detail.summary.status;
     _priority = detail.summary.priority;
     _isImportant = detail.summary.isImportant;
@@ -103,6 +135,9 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
   }
 
   Future<void> _loadAuxData() async {
+    if (widget.workspacesController != null) {
+      await widget.workspacesController!.ensureWorkspaceLoaded(_workspaceId);
+    }
     try {
       await widget.tasksController.loadSubtasks(
         widget.task.id,
@@ -127,6 +162,21 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
     super.dispose();
   }
 
+  Future<void> _onWorkspaceChanged(String nextWorkspaceId) async {
+    if (nextWorkspaceId == _workspaceId) {
+      return;
+    }
+    setState(() {
+      _workspaceId = nextWorkspaceId;
+      _projectId = null;
+      _listId = null;
+      _parentTaskId = null;
+    });
+    if (widget.workspacesController != null) {
+      await widget.workspacesController!.ensureWorkspaceLoaded(nextWorkspaceId);
+    }
+  }
+
   Future<void> _saveTask() async {
     final String title = _titleController.text.trim();
     if (title.isEmpty) {
@@ -143,11 +193,34 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
       final String? hKey = _horizon == null
           ? null
           : RecurrenceEngine.horizonKeyFor(_horizon!, DateTime.now().toUtc());
+      final bool wsChanged = _workspaceId != widget.task.summary.workspaceId;
+      final bool projectChanged =
+          wsChanged || _projectId != widget.task.summary.projectId;
+      final bool listChanged =
+          wsChanged || _listId != widget.task.summary.listId;
+      final bool parentChanged =
+          wsChanged || _parentTaskId != widget.task.summary.parentTaskId;
 
       await widget.tasksController.updateTask(
         widget.task.id,
         UpdateTaskRequest(
+          workspaceId: wsChanged ? _workspaceId : null,
           title: title,
+          projectId: !projectChanged
+              ? const PatchValue<String>.absent()
+              : (_projectId == null
+                  ? const PatchValue<String>.clear()
+                  : PatchValue<String>.value(_projectId!)),
+          listId: !listChanged
+              ? const PatchValue<String>.absent()
+              : (_listId == null
+                  ? const PatchValue<String>.clear()
+                  : PatchValue<String>.value(_listId!)),
+          parentTaskId: !parentChanged
+              ? const PatchValue<String>.absent()
+              : (_parentTaskId == null
+                  ? const PatchValue<String>.clear()
+                  : PatchValue<String>.value(_parentTaskId!)),
           status: _status,
           priority: _priority,
           isImportant: _isImportant,
@@ -180,6 +253,142 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
           _feedback = e.text;
           _feedbackIsError = true;
         });
+      }
+    }
+  }
+
+  Future<void> _setTaskRole(String? roleId) async {
+    final PlanningController? planning = widget.planningController;
+    if (planning == null || _updatingLinks) return;
+    setState(() {
+      _updatingLinks = true;
+      _feedback = null;
+      _feedbackIsError = false;
+    });
+    try {
+      if (roleId == null || roleId.isEmpty) {
+        await planning.unbindRole(
+          targetType: RoleTargetType.task,
+          targetId: widget.task.id,
+        );
+        if (mounted) {
+          setState(() {
+            _feedback = 'Removed direct role from task.';
+            _feedbackIsError = false;
+          });
+        }
+      } else {
+        await planning.bindRole(
+          targetType: RoleTargetType.task,
+          targetId: widget.task.id,
+          userRoleId: roleId,
+        );
+        if (mounted) {
+          setState(() {
+            _feedback = 'Linked Life Role to task.';
+            _feedbackIsError = false;
+          });
+        }
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _feedback = e.text;
+          _feedbackIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _updatingLinks = false);
+      }
+    }
+  }
+
+  Future<void> _createAndBindRole() async {
+    final PlanningController? planning = widget.planningController;
+    if (planning == null) return;
+    String rawName = '';
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('New Life Role'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 380),
+          child: TextFormField(
+            decoration: const InputDecoration(
+              labelText: 'Role name (e.g. Engineer, Student, Health)',
+            ),
+            autofocus: true,
+            onChanged: (String v) => rawName = v,
+            onFieldSubmitted: (_) => Navigator.of(ctx).pop(true),
+          ),
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Create & Bind',
+            size: AsodyaButtonSize.small,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    final String clean = rawName.trim();
+    if (ok == true && clean.isNotEmpty) {
+      final UserRole created = await planning.createRole(name: clean);
+      await _setTaskRole(created.id);
+    }
+  }
+
+  Future<void> _toggleGoalLink(GoalSummary goal, bool currentlyLinked) async {
+    final PlanningController? planning = widget.planningController;
+    if (planning == null || _updatingLinks) return;
+    setState(() {
+      _updatingLinks = true;
+      _feedback = null;
+      _feedbackIsError = false;
+    });
+    try {
+      if (currentlyLinked) {
+        await planning.unlinkGoalTarget(
+          goalId: goal.id,
+          targetType: GoalTargetType.task,
+          targetId: widget.task.id,
+        );
+        if (mounted) {
+          setState(() {
+            _feedback = 'Unlinked from "${goal.title}".';
+            _feedbackIsError = false;
+          });
+        }
+      } else {
+        await planning.linkGoalTarget(
+          goalId: goal.id,
+          targetType: GoalTargetType.task,
+          targetId: widget.task.id,
+        );
+        if (mounted) {
+          setState(() {
+            _feedback = 'Linked to "${goal.title}".';
+            _feedbackIsError = false;
+          });
+        }
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _feedback = e.text;
+          _feedbackIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _updatingLinks = false);
       }
     }
   }
@@ -290,6 +499,638 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
     }
   }
 
+  Widget _buildPrimaryContentColumn(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+    List<TaskSummary> subtasks,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        TextField(
+          controller: _titleController,
+          style: widget.expanded ? textTheme.headlineSmall : null,
+          decoration: const InputDecoration(labelText: 'Title'),
+        ),
+        const SizedBox(height: AsodyaSpacing.md),
+        TextField(
+          controller: _descriptionController,
+          minLines: widget.expanded ? 6 : 2,
+          maxLines: widget.expanded ? 14 : 5,
+          decoration: const InputDecoration(labelText: 'Description'),
+        ),
+        const SizedBox(height: AsodyaSpacing.md),
+        Wrap(
+          spacing: AsodyaSpacing.sm,
+          runSpacing: AsodyaSpacing.sm,
+          children: <Widget>[
+            AsodyaButton(
+              key: TaskDetailInspector.saveButtonKey,
+              label: 'Save Changes',
+              size: AsodyaButtonSize.small,
+              loading: _saving,
+              leading: const AsodyaIcon(AsodyaIcons.save, size: 14),
+              onPressed: _saveTask,
+            ),
+            AsodyaButton(
+              key: TaskDetailInspector.promoteButtonKey,
+              label: widget.task.summary.taskKind == TaskKind.todo
+                  ? 'Promote to Work Item'
+                  : 'Switch to To-Do',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.secondary,
+              onPressed: _togglePromote,
+            ),
+          ],
+        ),
+        if (_feedback != null) ...<Widget>[
+          const SizedBox(height: AsodyaSpacing.sm),
+          AsodyaBadge(
+            label: _feedback!,
+            tone: _feedbackIsError
+                ? AsodyaBadgeTone.danger
+                : AsodyaBadgeTone.success,
+            accentEdge: _feedbackIsError ? AsodyaAccentEdge.left : null,
+          ),
+        ],
+        const SizedBox(height: AsodyaSpacing.lg),
+        Divider(height: 1, color: tokens.border),
+        const SizedBox(height: AsodyaSpacing.md),
+
+        // Subtasks section.
+        Text(
+          'Subtasks (${subtasks.length})',
+          style: textTheme.titleSmall?.copyWith(
+            color: tokens.inkPrimary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: AsodyaSpacing.sm),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: TextField(
+                key: TaskDetailInspector.subtaskInputKey,
+                controller: _subtaskController,
+                decoration: const InputDecoration(
+                  hintText: 'Add a subtask...',
+                  isDense: true,
+                ),
+                onSubmitted: (_) => _addSubtask(),
+              ),
+            ),
+            const SizedBox(width: AsodyaSpacing.xs),
+            AsodyaButton(
+              key: TaskDetailInspector.addSubtaskButtonKey,
+              label: 'Add',
+              size: AsodyaButtonSize.small,
+              onPressed: _addSubtask,
+            ),
+          ],
+        ),
+        const SizedBox(height: AsodyaSpacing.sm),
+        for (final TaskSummary sub in subtasks)
+          CheckboxListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            value: sub.isCompleted,
+            title: Text(
+              sub.title,
+              style: textTheme.bodyMedium?.copyWith(
+                decoration:
+                    sub.isCompleted ? TextDecoration.lineThrough : null,
+              ),
+            ),
+            onChanged: (_) => widget.tasksController.toggleTaskCompleted(sub),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildMetadataAndLinksColumn(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+    TaskScheduleState? scheduleState,
+    List<TaskReminder> reminders,
+  ) {
+    final WorkspacesController? wsCtrl = widget.workspacesController;
+    final PlanningController? planCtrl = widget.planningController;
+
+    final List<Workspace> workspaces =
+        wsCtrl?.workspaces ?? const <Workspace>[];
+    final List<Project> wsProjects =
+        wsCtrl?.projectsFor(_workspaceId) ?? const <Project>[];
+    final List<TaskList> wsLists =
+        wsCtrl?.listsFor(_workspaceId) ?? const <TaskList>[];
+    final List<TaskSummary> parentCandidates = widget.tasksController.tasks
+        .where(
+          (TaskSummary t) =>
+              t.workspaceId == _workspaceId && t.id != widget.task.id,
+        )
+        .toList(growable: false);
+
+    final String? validWorkspaceId =
+        workspaces.any((Workspace w) => w.id == _workspaceId)
+            ? _workspaceId
+            : null;
+    final String? validProjectId =
+        _projectId != null && wsProjects.any((Project p) => p.id == _projectId)
+            ? _projectId
+            : null;
+    final String? validListId =
+        _listId != null && wsLists.any((TaskList l) => l.id == _listId)
+            ? _listId
+            : null;
+    final String? validParentId = _parentTaskId != null &&
+            parentCandidates.any((TaskSummary t) => t.id == _parentTaskId)
+        ? _parentTaskId
+        : null;
+
+    final UserRoleBinding? directRole = planCtrl?.directRoleBinding(
+      RoleTargetType.task,
+      widget.task.id,
+    );
+    final ({UserRole role, RoleTargetType source})? effectiveRole =
+        planCtrl?.effectiveRoleForTask(widget.task.summary);
+    final List<UserRole> roles = planCtrl?.roles ?? const <UserRole>[];
+    final String? validDirectRoleId = directRole != null &&
+            roles.any((UserRole r) => r.id == directRole.userRoleId)
+        ? directRole.userRoleId
+        : null;
+    final List<GoalSummary> goals = planCtrl?.goals ?? const <GoalSummary>[];
+    final Set<String> linkedGoalIds = planCtrl == null
+        ? const <String>{}
+        : planCtrl
+            .goalsLinkedTo(GoalTargetType.task, widget.task.id)
+            .map((GoalSummary g) => g.id)
+            .toSet();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        // Status, Priority, Horizon, Due Date, Important.
+        DropdownButtonFormField<TaskStatus>(
+          key: ValueKey<String>('status_${widget.task.id}_${_status.value}'),
+          initialValue: _status,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Status'),
+          items: TaskStatus.values
+              .map(
+                (TaskStatus s) => DropdownMenuItem<TaskStatus>(
+                  value: s,
+                  child: Text(taskStatusLabel(s)),
+                ),
+              )
+              .toList(),
+          onChanged: (TaskStatus? next) {
+            if (next != null) {
+              setState(() => _status = next);
+            }
+          },
+        ),
+        const SizedBox(height: AsodyaSpacing.md),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: DropdownButtonFormField<int>(
+                key: ValueKey<String>(
+                  'priority_${widget.task.id}_${_priority.clamp(0, 4)}',
+                ),
+                initialValue: _priority.clamp(0, 4),
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Priority'),
+                items: <int>[0, 1, 2, 3, 4]
+                    .map(
+                      (int p) => DropdownMenuItem<int>(
+                        value: p,
+                        child: Text(taskPriorityLabel(p)),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (int? next) {
+                  if (next != null) {
+                    setState(() => _priority = next);
+                  }
+                },
+              ),
+            ),
+            const SizedBox(width: AsodyaSpacing.sm),
+            Expanded(
+              child: DropdownButtonFormField<TaskHorizon?>(
+                key: ValueKey<String>(
+                  'horizon_${widget.task.id}_${_horizon?.value}',
+                ),
+                initialValue: _horizon,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Horizon'),
+                items: <DropdownMenuItem<TaskHorizon?>>[
+                  const DropdownMenuItem<TaskHorizon?>(
+                    value: null,
+                    child: Text('None'),
+                  ),
+                  for (final TaskHorizon h in TaskHorizon.values)
+                    DropdownMenuItem<TaskHorizon?>(
+                      value: h,
+                      child: Text(taskHorizonLabel(h)),
+                    ),
+                ],
+                onChanged: (TaskHorizon? next) =>
+                    setState(() => _horizon = next),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AsodyaSpacing.md),
+        TextField(
+          controller: _dueDateController,
+          decoration: const InputDecoration(
+            labelText: 'Due date (YYYY-MM-DD)',
+            hintText: '2027-01-20',
+          ),
+        ),
+        const SizedBox(height: AsodyaSpacing.xs),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Important'),
+          value: _isImportant,
+          onChanged: (bool value) => setState(() => _isImportant = value),
+        ),
+
+        // Workspace, Project, List, and Parent Task organization.
+        if (wsCtrl != null) ...<Widget>[
+          const SizedBox(height: AsodyaSpacing.md),
+          Divider(height: 1, color: tokens.border),
+          const SizedBox(height: AsodyaSpacing.md),
+          Text(
+            'Organization',
+            style: textTheme.titleSmall?.copyWith(
+              color: tokens.inkPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: AsodyaSpacing.sm),
+          if (workspaces.isNotEmpty) ...<Widget>[
+            KeyedSubtree(
+              key: TaskDetailInspector.workspaceDropdownKey,
+              child: DropdownButtonFormField<String>(
+                key: ValueKey<String>(
+                  'ws_${widget.task.id}_$validWorkspaceId',
+                ),
+                initialValue: validWorkspaceId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Workspace'),
+                items: workspaces
+                    .map(
+                      (Workspace w) => DropdownMenuItem<String>(
+                        value: w.id,
+                        child: Text(
+                          w.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (String? next) {
+                  if (next != null) {
+                    _onWorkspaceChanged(next);
+                  }
+                },
+              ),
+            ),
+            const SizedBox(height: AsodyaSpacing.sm),
+          ],
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: KeyedSubtree(
+                  key: TaskDetailInspector.projectDropdownKey,
+                  child: DropdownButtonFormField<String?>(
+                    key: ValueKey<String>(
+                      'proj_${widget.task.id}_${_workspaceId}_$validProjectId',
+                    ),
+                    initialValue: validProjectId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Project'),
+                    items: <DropdownMenuItem<String?>>[
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      for (final Project p in wsProjects)
+                        DropdownMenuItem<String?>(
+                          value: p.id,
+                          child: Text(
+                            p.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (String? next) =>
+                        setState(() => _projectId = next),
+                  ),
+                ),
+              ),
+              const SizedBox(width: AsodyaSpacing.sm),
+              Expanded(
+                child: KeyedSubtree(
+                  key: TaskDetailInspector.listDropdownKey,
+                  child: DropdownButtonFormField<String?>(
+                    key: ValueKey<String>(
+                      'list_${widget.task.id}_${_workspaceId}_$validListId',
+                    ),
+                    initialValue: validListId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'List'),
+                    items: <DropdownMenuItem<String?>>[
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      for (final TaskList l in wsLists)
+                        DropdownMenuItem<String?>(
+                          value: l.id,
+                          child: Text(
+                            l.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (String? next) => setState(() => _listId = next),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AsodyaSpacing.sm),
+          KeyedSubtree(
+            key: TaskDetailInspector.parentTaskDropdownKey,
+            child: DropdownButtonFormField<String?>(
+              key: ValueKey<String>(
+                'parent_${widget.task.id}_${_workspaceId}_$validParentId',
+              ),
+              initialValue: validParentId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Parent Task'),
+              items: <DropdownMenuItem<String?>>[
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('None (top-level task)'),
+                ),
+                for (final TaskSummary candidate in parentCandidates)
+                  DropdownMenuItem<String?>(
+                    value: candidate.id,
+                    child: Text(
+                      candidate.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (String? next) =>
+                  setState(() => _parentTaskId = next),
+            ),
+          ),
+        ],
+
+        // Life Role and Linked Goals.
+        if (planCtrl != null) ...<Widget>[
+          const SizedBox(height: AsodyaSpacing.lg),
+          Divider(height: 1, color: tokens.border),
+          const SizedBox(height: AsodyaSpacing.md),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'Life Role & Goals',
+                  style: textTheme.titleSmall?.copyWith(
+                    color: tokens.inkPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              AsodyaButton(
+                label: 'New Role',
+                size: AsodyaButtonSize.small,
+                variant: AsodyaButtonVariant.ghost,
+                leading: const AsodyaIcon(AsodyaIcons.add, size: 12),
+                onPressed: _updatingLinks ? null : _createAndBindRole,
+              ),
+            ],
+          ),
+          const SizedBox(height: AsodyaSpacing.xs),
+          KeyedSubtree(
+            key: TaskDetailInspector.roleDropdownKey,
+            child: DropdownButtonFormField<String?>(
+              key: ValueKey<String>(
+                'role_${widget.task.id}_$validDirectRoleId',
+              ),
+              initialValue: validDirectRoleId,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'Life Role',
+                helperText: validDirectRoleId == null && effectiveRole != null
+                    ? 'Inherited from ${effectiveRole.source.value}: ${effectiveRole.role.name}'
+                    : null,
+              ),
+              items: <DropdownMenuItem<String?>>[
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('None (or inherited)'),
+                ),
+                for (final UserRole r in roles)
+                  DropdownMenuItem<String?>(
+                    value: r.id,
+                    child: Text(
+                      r.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: _updatingLinks ? null : _setTaskRole,
+            ),
+          ),
+          const SizedBox(height: AsodyaSpacing.md),
+          Text(
+            'Linked Goals',
+            style: textTheme.labelMedium?.copyWith(
+              color: tokens.inkMuted,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: AsodyaSpacing.xs),
+          if (goals.isEmpty)
+            Text(
+              'Create a goal in Goals & Roles to link tasks directly here.',
+              style: textTheme.bodySmall?.copyWith(color: tokens.inkMuted),
+            )
+          else
+            Wrap(
+              spacing: AsodyaSpacing.xs,
+              runSpacing: AsodyaSpacing.xs,
+              children: <Widget>[
+                for (final GoalSummary g in goals)
+                  AsodyaBadge(
+                    label: linkedGoalIds.contains(g.id)
+                        ? '✓ ${g.title}'
+                        : '+ ${g.title}',
+                    tone: linkedGoalIds.contains(g.id)
+                        ? AsodyaBadgeTone.success
+                        : AsodyaBadgeTone.neutral,
+                    onTap: _updatingLinks
+                        ? null
+                        : () => _toggleGoalLink(
+                              g,
+                              linkedGoalIds.contains(g.id),
+                            ),
+                  ),
+              ],
+            ),
+        ],
+
+        const SizedBox(height: AsodyaSpacing.lg),
+        Divider(height: 1, color: tokens.border),
+        const SizedBox(height: AsodyaSpacing.md),
+
+        // Schedule and Recurrence section.
+        Text(
+          'Schedule and Recurrence',
+          style: textTheme.titleSmall?.copyWith(
+            color: tokens.inkPrimary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: AsodyaSpacing.xs),
+        Text(
+          scheduleState == null
+              ? 'No recurrence set'
+              : describeScheduleSpec(scheduleState.schedule),
+          style: textTheme.bodySmall?.copyWith(
+            color: tokens.inkMuted,
+          ),
+        ),
+        if (scheduleState?.nextDueAt != null) ...<Widget>[
+          const SizedBox(height: AsodyaSpacing.xs),
+          AsodyaBadge(
+            label: 'Next: ${formatShortIsoDate(scheduleState!.nextDueAt)}',
+            tone: AsodyaBadgeTone.info,
+          ),
+        ],
+        const SizedBox(height: AsodyaSpacing.sm),
+        Wrap(
+          spacing: AsodyaSpacing.xs,
+          runSpacing: AsodyaSpacing.xs,
+          children: <Widget>[
+            AsodyaButton(
+              key: TaskDetailInspector.openRecurrenceButtonKey,
+              label: 'Configure Recurrence',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.secondary,
+              leading: const AsodyaIcon(AsodyaIcons.calendar, size: 14),
+              onPressed: _openRecurrenceBuilder,
+            ),
+            if (scheduleState != null &&
+                scheduleState.schedule.mode != ScheduleMode.none)
+              AsodyaButton(
+                label: 'Complete Occurrence',
+                size: AsodyaButtonSize.small,
+                variant: AsodyaButtonVariant.limeConfirm,
+                onPressed: () => widget.tasksController
+                    .completeTaskOccurrence(widget.task.id),
+              ),
+            AsodyaButton(
+              label: 'Add Reminder',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.ghost,
+              leading: const AsodyaIcon(AsodyaIcons.bell, size: 14),
+              onPressed: _addReminder,
+            ),
+          ],
+        ),
+        if (reminders.isNotEmpty) ...<Widget>[
+          const SizedBox(height: AsodyaSpacing.sm),
+          Wrap(
+            spacing: AsodyaSpacing.xs,
+            runSpacing: AsodyaSpacing.xs,
+            children: <Widget>[
+              for (final TaskReminder rem in reminders)
+                AsodyaBadge(
+                  label: '${rem.kind.value}: ${formatShortIsoDate(rem.remindAt)}',
+                  tone: AsodyaBadgeTone.neutral,
+                ),
+            ],
+          ),
+        ],
+
+        const SizedBox(height: AsodyaSpacing.lg),
+        Divider(height: 1, color: tokens.border),
+        const SizedBox(height: AsodyaSpacing.md),
+
+        // Public Share section.
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Public Sharing',
+                    style: textTheme.titleSmall?.copyWith(
+                      color: tokens.inkPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    widget.task.summary.isPublic
+                        ? 'Public link active'
+                        : 'Private by default',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            AsodyaButton(
+              key: TaskDetailInspector.openPublicShareButtonKey,
+              label: 'Manage Share',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.secondary,
+              leading: const AsodyaIcon(AsodyaIcons.share, size: 14),
+              onPressed: () => showPublicShareSheet(
+                context,
+                task: widget.task.summary,
+                workspaceAllowsPublicSharing:
+                    widget.workspaceAllowsPublicSharing,
+                settings: widget.settings,
+                tasksController: widget.tasksController,
+                onOpenPublicRoute: widget.onOpenPublicRoute,
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: AsodyaSpacing.xl),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AsodyaButton(
+            key: TaskDetailInspector.deleteButtonKey,
+            label: 'Delete Task',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.danger,
+            leading: const AsodyaIcon(AsodyaIcons.delete, size: 14),
+            onPressed: _confirmDelete,
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
@@ -297,7 +1138,11 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
 
     return ListenableBuilder(
       key: TaskDetailInspector.inspectorKey,
-      listenable: widget.tasksController,
+      listenable: Listenable.merge(<Listenable>[
+        widget.tasksController,
+        if (widget.workspacesController != null) widget.workspacesController!,
+        if (widget.planningController != null) widget.planningController!,
+      ]),
       builder: (BuildContext context, Widget? _) {
         final List<TaskSummary> subtasks =
             widget.tasksController.subtasksFor(widget.task.id);
@@ -335,6 +1180,21 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
                       ),
                     ),
                   const Spacer(),
+                  if (widget.onToggleExpand != null)
+                    IconButton(
+                      key: TaskDetailInspector.expandButtonKey,
+                      tooltip: widget.expanded
+                          ? 'Return to split pane'
+                          : 'Expand editor to full workspace',
+                      onPressed: widget.onToggleExpand,
+                      icon: Icon(
+                        widget.expanded
+                            ? Icons.close_fullscreen
+                            : Icons.open_in_full,
+                        size: 16,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
                   IconButton(
                     tooltip: 'Close inspector',
                     onPressed: widget.onClose,
@@ -348,335 +1208,70 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
               ),
             ),
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(AsodyaSpacing.lg),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    TextField(
-                      controller: _titleController,
-                      decoration: const InputDecoration(labelText: 'Title'),
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  final bool useTwoColumns =
+                      widget.expanded && constraints.maxWidth >= 820;
+                  return SingleChildScrollView(
+                    padding: EdgeInsets.all(
+                      widget.expanded ? AsodyaSpacing.xl : AsodyaSpacing.lg,
                     ),
-                    const SizedBox(height: AsodyaSpacing.md),
-                    TextField(
-                      controller: _descriptionController,
-                      minLines: 2,
-                      maxLines: 5,
-                      decoration:
-                          const InputDecoration(labelText: 'Description'),
-                    ),
-                    const SizedBox(height: AsodyaSpacing.md),
-                    DropdownButtonFormField<TaskStatus>(
-                      initialValue: _status,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Status'),
-                      items: TaskStatus.values
-                          .map(
-                            (TaskStatus s) => DropdownMenuItem<TaskStatus>(
-                              value: s,
-                              child: Text(taskStatusLabel(s)),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (TaskStatus? next) {
-                        if (next != null) {
-                          setState(() => _status = next);
-                        }
-                      },
-                    ),
-                    const SizedBox(height: AsodyaSpacing.md),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: DropdownButtonFormField<int>(
-                            initialValue: _priority.clamp(0, 4),
-                            isExpanded: true,
-                            decoration:
-                                const InputDecoration(labelText: 'Priority'),
-                            items: <int>[0, 1, 2, 3, 4]
-                                .map(
-                                  (int p) => DropdownMenuItem<int>(
-                                    value: p,
-                                    child: Text(taskPriorityLabel(p)),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: widget.expanded ? 1160 : double.infinity,
+                        ),
+                        child: useTwoColumns
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Expanded(
+                                    flex: 3,
+                                    child: _buildPrimaryContentColumn(
+                                      context,
+                                      tokens,
+                                      textTheme,
+                                      subtasks,
+                                    ),
                                   ),
-                                )
-                                .toList(),
-                            onChanged: (int? next) {
-                              if (next != null) {
-                                setState(() => _priority = next);
-                              }
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: AsodyaSpacing.sm),
-                        Expanded(
-                          child: DropdownButtonFormField<TaskHorizon?>(
-                            initialValue: _horizon,
-                            isExpanded: true,
-                            decoration:
-                                const InputDecoration(labelText: 'Horizon'),
-                            items: <DropdownMenuItem<TaskHorizon?>>[
-                              const DropdownMenuItem<TaskHorizon?>(
-                                value: null,
-                                child: Text('None'),
+                                  const SizedBox(width: AsodyaSpacing.xl),
+                                  Expanded(
+                                    flex: 2,
+                                    child: _buildMetadataAndLinksColumn(
+                                      context,
+                                      tokens,
+                                      textTheme,
+                                      scheduleState,
+                                      reminders,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  _buildPrimaryContentColumn(
+                                    context,
+                                    tokens,
+                                    textTheme,
+                                    subtasks,
+                                  ),
+                                  const SizedBox(height: AsodyaSpacing.lg),
+                                  Divider(height: 1, color: tokens.border),
+                                  const SizedBox(height: AsodyaSpacing.md),
+                                  _buildMetadataAndLinksColumn(
+                                    context,
+                                    tokens,
+                                    textTheme,
+                                    scheduleState,
+                                    reminders,
+                                  ),
+                                ],
                               ),
-                              for (final TaskHorizon h in TaskHorizon.values)
-                                DropdownMenuItem<TaskHorizon?>(
-                                  value: h,
-                                  child: Text(taskHorizonLabel(h)),
-                                ),
-                            ],
-                            onChanged: (TaskHorizon? next) =>
-                                setState(() => _horizon = next),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AsodyaSpacing.md),
-                    TextField(
-                      controller: _dueDateController,
-                      decoration: const InputDecoration(
-                        labelText: 'Due date (YYYY-MM-DD)',
-                        hintText: '2027-01-20',
                       ),
                     ),
-                    const SizedBox(height: AsodyaSpacing.sm),
-                    SwitchListTile.adaptive(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Important'),
-                      value: _isImportant,
-                      onChanged: (bool value) =>
-                          setState(() => _isImportant = value),
-                    ),
-                    const SizedBox(height: AsodyaSpacing.sm),
-                    Wrap(
-                      spacing: AsodyaSpacing.sm,
-                      runSpacing: AsodyaSpacing.sm,
-                      children: <Widget>[
-                        AsodyaButton(
-                          key: TaskDetailInspector.saveButtonKey,
-                          label: 'Save Changes',
-                          size: AsodyaButtonSize.small,
-                          loading: _saving,
-                          leading: const AsodyaIcon(AsodyaIcons.save, size: 14),
-                          onPressed: _saveTask,
-                        ),
-                        AsodyaButton(
-                          key: TaskDetailInspector.promoteButtonKey,
-                          label: widget.task.summary.taskKind == TaskKind.todo
-                              ? 'Promote to Work Item'
-                              : 'Switch to To-Do',
-                          size: AsodyaButtonSize.small,
-                          variant: AsodyaButtonVariant.secondary,
-                          onPressed: _togglePromote,
-                        ),
-                      ],
-                    ),
-                    if (_feedback != null) ...<Widget>[
-                      const SizedBox(height: AsodyaSpacing.sm),
-                      AsodyaBadge(
-                        label: _feedback!,
-                        tone: _feedbackIsError
-                            ? AsodyaBadgeTone.danger
-                            : AsodyaBadgeTone.success,
-                        accentEdge: _feedbackIsError
-                            ? AsodyaAccentEdge.left
-                            : null,
-                      ),
-                    ],
-
-                    const SizedBox(height: AsodyaSpacing.lg),
-                    Divider(height: 1, color: tokens.border),
-                    const SizedBox(height: AsodyaSpacing.md),
-
-                    // Subtasks section.
-                    Text(
-                      'Subtasks (${subtasks.length})',
-                      style: textTheme.titleSmall?.copyWith(
-                        color: tokens.inkPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: AsodyaSpacing.sm),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: TextField(
-                            key: TaskDetailInspector.subtaskInputKey,
-                            controller: _subtaskController,
-                            decoration: const InputDecoration(
-                              hintText: 'Add a subtask...',
-                              isDense: true,
-                            ),
-                            onSubmitted: (_) => _addSubtask(),
-                          ),
-                        ),
-                        const SizedBox(width: AsodyaSpacing.xs),
-                        AsodyaButton(
-                          key: TaskDetailInspector.addSubtaskButtonKey,
-                          label: 'Add',
-                          size: AsodyaButtonSize.small,
-                          onPressed: _addSubtask,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AsodyaSpacing.sm),
-                    for (final TaskSummary sub in subtasks)
-                      CheckboxListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        value: sub.isCompleted,
-                        title: Text(
-                          sub.title,
-                          style: textTheme.bodyMedium?.copyWith(
-                            decoration: sub.isCompleted
-                                ? TextDecoration.lineThrough
-                                : null,
-                          ),
-                        ),
-                        onChanged: (_) =>
-                            widget.tasksController.toggleTaskCompleted(sub),
-                      ),
-
-                    const SizedBox(height: AsodyaSpacing.lg),
-                    Divider(height: 1, color: tokens.border),
-                    const SizedBox(height: AsodyaSpacing.md),
-
-                    // Schedule and Recurrence section.
-                    Text(
-                      'Schedule and Recurrence',
-                      style: textTheme.titleSmall?.copyWith(
-                        color: tokens.inkPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: AsodyaSpacing.xs),
-                    Text(
-                      scheduleState == null
-                          ? 'No recurrence set'
-                          : describeScheduleSpec(scheduleState.schedule),
-                      style: textTheme.bodySmall?.copyWith(
-                        color: tokens.inkMuted,
-                      ),
-                    ),
-                    if (scheduleState?.nextDueAt != null) ...<Widget>[
-                      const SizedBox(height: AsodyaSpacing.xs),
-                      AsodyaBadge(
-                        label:
-                            'Next: ${formatShortIsoDate(scheduleState!.nextDueAt)}',
-                        tone: AsodyaBadgeTone.info,
-                      ),
-                    ],
-                    const SizedBox(height: AsodyaSpacing.sm),
-                    Wrap(
-                      spacing: AsodyaSpacing.xs,
-                      runSpacing: AsodyaSpacing.xs,
-                      children: <Widget>[
-                        AsodyaButton(
-                          key: TaskDetailInspector.openRecurrenceButtonKey,
-                          label: 'Configure Recurrence',
-                          size: AsodyaButtonSize.small,
-                          variant: AsodyaButtonVariant.secondary,
-                          leading:
-                              const AsodyaIcon(AsodyaIcons.calendar, size: 14),
-                          onPressed: _openRecurrenceBuilder,
-                        ),
-                        if (scheduleState != null &&
-                            scheduleState.schedule.mode != ScheduleMode.none)
-                          AsodyaButton(
-                            label: 'Complete Occurrence',
-                            size: AsodyaButtonSize.small,
-                            variant: AsodyaButtonVariant.limeConfirm,
-                            onPressed: () => widget.tasksController
-                                .completeTaskOccurrence(widget.task.id),
-                          ),
-                        AsodyaButton(
-                          label: 'Add Reminder',
-                          size: AsodyaButtonSize.small,
-                          variant: AsodyaButtonVariant.ghost,
-                          leading: const AsodyaIcon(AsodyaIcons.bell, size: 14),
-                          onPressed: _addReminder,
-                        ),
-                      ],
-                    ),
-                    if (reminders.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: AsodyaSpacing.sm),
-                      Wrap(
-                        spacing: AsodyaSpacing.xs,
-                        runSpacing: AsodyaSpacing.xs,
-                        children: <Widget>[
-                          for (final TaskReminder rem in reminders)
-                            AsodyaBadge(
-                              label:
-                                  '${rem.kind.value}: ${formatShortIsoDate(rem.remindAt)}',
-                              tone: AsodyaBadgeTone.neutral,
-                            ),
-                        ],
-                      ),
-                    ],
-
-                    const SizedBox(height: AsodyaSpacing.lg),
-                    Divider(height: 1, color: tokens.border),
-                    const SizedBox(height: AsodyaSpacing.md),
-
-                    // Public Share section.
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                'Public Sharing',
-                                style: textTheme.titleSmall?.copyWith(
-                                  color: tokens.inkPrimary,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              Text(
-                                widget.task.summary.isPublic
-                                    ? 'Public link active'
-                                    : 'Private by default',
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: tokens.inkMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        AsodyaButton(
-                          key: TaskDetailInspector.openPublicShareButtonKey,
-                          label: 'Manage Share',
-                          size: AsodyaButtonSize.small,
-                          variant: AsodyaButtonVariant.secondary,
-                          leading: const AsodyaIcon(AsodyaIcons.share, size: 14),
-                          onPressed: () => showPublicShareSheet(
-                            context,
-                            task: widget.task.summary,
-                            workspaceAllowsPublicSharing:
-                                widget.workspaceAllowsPublicSharing,
-                            settings: widget.settings,
-                            tasksController: widget.tasksController,
-                            onOpenPublicRoute: widget.onOpenPublicRoute,
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: AsodyaSpacing.xl),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: AsodyaButton(
-                        key: TaskDetailInspector.deleteButtonKey,
-                        label: 'Delete Task',
-                        size: AsodyaButtonSize.small,
-                        variant: AsodyaButtonVariant.danger,
-                        leading: const AsodyaIcon(AsodyaIcons.delete, size: 14),
-                        onPressed: _confirmDelete,
-                      ),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           ],
