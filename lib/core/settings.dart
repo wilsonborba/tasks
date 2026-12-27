@@ -188,7 +188,7 @@ class AppSettings {
   String get cloneCommand =>
       'git clone https://github.com/$githubOwner/$githubRepo.git';
   String get linuxInstallCommand =>
-      'curl -fsSL $_normalizedApiBase$tasksApiPrefix/downloads/linux-x64/tar.gz | tar -xz';
+      'curl -fsSL $_normalizedTasksUrl/install.sh | bash';
 
   static String _trimTrailingSlash(String raw) {
     String result = raw.trim();
