@@ -21,11 +21,11 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "v0.5.0"
-      resolved-ref: "3c8225f5580da0ab9e088ebe99c148f9247b16fa"
+      ref: "v0.6.0"
+      resolved-ref: "943464dcb2891fa8a69ab3ccb5402a90fa585bad"
       url: "https://github.com/wilsonborba/asodya_ui.git"
     source: git
-    version: "0.5.0"
+    version: "0.6.0"
   async:
     dependency: transitive
     description:
@@ -135,6 +135,11 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "6.0.0"
+  flutter_localizations:
+    dependency: "direct main"
+    description: flutter
+    source: sdk
+    version: "0.0.0"
   flutter_svg:
     dependency: transitive
     description:
@@ -169,6 +174,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.1.3"
+  intl:
+    dependency: transitive
+    description:
+      name: intl
+      sha256: "3df61194eb431efc39c4ceba583b95633a403f46c9fd341e550ce0bfa50e9aa5"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.20.2"
   js:
     dependency: transitive
     description:

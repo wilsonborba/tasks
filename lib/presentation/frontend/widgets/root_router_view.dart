@@ -5,6 +5,7 @@ library;
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/i18n/tasks_strings.dart';
 import '../../../core/settings.dart';
 import '../../../core/version_info.dart';
 import '../../../dal/remote/auth_gateway_client.dart';
@@ -65,6 +66,7 @@ class TasksRootRouterView extends StatefulWidget {
 class _TasksRootRouterViewState extends State<TasksRootRouterView> {
   List<String> _pendingLegalDocs = const <String>[];
   bool _acceptingLegalUpdate = false;
+  bool _userNavigatedToPublic = false;
 
   @override
   void initState() {
@@ -80,12 +82,23 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
     await widget.authController.checkSession(
       loadLegalConsent: !widget.router.isWeb,
     );
-    if (mounted && widget.authController.isSignedIn && !widget.router.isWeb) {
-      final List<String> pending =
-          await widget.legalCoordinator.syncWithAuthenticatedAccount();
-      if (mounted) {
-        setState(() => _pendingLegalDocs = pending);
+    if (!mounted) {
+      return;
+    }
+    if (!widget.router.isWeb) {
+      if (widget.authController.isSignedIn) {
+        final List<String> pending =
+            await widget.legalCoordinator.syncWithAuthenticatedAccount();
+        if (mounted) {
+          setState(() => _pendingLegalDocs = pending);
+        }
       }
+      return;
+    }
+    if (widget.authController.isSignedIn &&
+        widget.router.route.kind == TasksRouteKind.home &&
+        !_userNavigatedToPublic) {
+      widget.router.navigateTo('/workspace');
     }
   }
 
@@ -115,7 +128,14 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
     widget.router.openExternalUri(uri, newTab: false);
   }
 
+  void _navigateToRoute(String path) {
+    final TasksRoute target = TasksRoute.parse(path);
+    _userNavigatedToPublic = target.kind != TasksRouteKind.workspace;
+    widget.router.navigateTo(path);
+  }
+
   Future<void> _handleSignOut() async {
+    _userNavigatedToPublic = true;
     await widget.authController.logout();
     if (mounted && widget.router.isWeb) {
       widget.router.navigateTo('/');
@@ -132,6 +152,7 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
       listenable: Listenable.merge(<Listenable>[
         widget.router,
         widget.authController,
+        widget.preferences,
       ]),
       builder: (BuildContext context, Widget? _) {
         if (!widget.router.isWeb) {
@@ -297,13 +318,18 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
         planningController: widget.planningController,
         draftsController: widget.draftsController,
         onOpenUri: _handleOpenExternalUri,
-        onNavigateRoute: widget.router.navigateTo,
+        onNavigateRoute: _navigateToRoute,
         onSignOut: _handleSignOut,
         avatarImageProviderOverride: widget.avatarImageProviderOverride,
+        initialTaskId: route.focusedTaskId,
+        initialDraftId: route.focusedDraftId,
+        initialSectionId: route.opensDrafts ? 'drafts' : null,
       );
     }
 
     final Brightness brightness = Theme.of(context).brightness;
+    final String languageCode = widget.preferences.preferences.localeCode;
+    final TasksStrings copy = TasksStrings.forCode(languageCode);
     final List<AsodyaPublicSubTab> subTabs =
         route.kind == TasksRouteKind.overview
             ? TasksOverviewView.subTabs
@@ -319,6 +345,11 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
       showAbout: true,
       showContact: true,
       showThemeToggleInTopBar: true,
+      activeLanguageCode: languageCode,
+      languageOptions: AsodyaLanguageOption.defaults,
+      onSelectLanguage: (String code) =>
+          widget.preferences.setLocale(Locale(code)),
+      signInLabel: signedIn ? copy.openWorkspaceCta : copy.signInCta,
       showFooter: true,
       subTabs: subTabs,
       activeSubTabId: route.subTab ?? 'features',
@@ -330,13 +361,13 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
           : null,
       apiBaseUrl: widget.settings.apiBaseUrl,
       avatarImageProviderOverride: widget.avatarImageProviderOverride,
-      onLogoTap: () => widget.router.navigateTo('/'),
-      onNavigateRoute: widget.router.navigateTo,
+      onLogoTap: () => _navigateToRoute('/'),
+      onNavigateRoute: _navigateToRoute,
       onOpenUri: _handleOpenExternalUri,
       onSignIn: _startWebSignIn,
       onSignOut: _handleSignOut,
       onToggleTheme: () => widget.preferences.toggleLightDark(brightness),
-      body: _buildPublicBody(context, route, signedIn),
+      body: _buildPublicBody(context, route, signedIn, copy),
     );
   }
 
@@ -344,28 +375,31 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
     BuildContext context,
     TasksRoute route,
     bool signedIn,
+    TasksStrings copy,
   ) {
     switch (route.kind) {
       case TasksRouteKind.home:
         return TasksHomeView(
           isSignedIn: signedIn,
+          strings: copy,
           onPrimaryCta: () {
             if (signedIn) {
-              widget.router.navigateTo('/workspace');
+              _navigateToRoute('/workspace');
             } else {
               _startWebSignIn();
             }
           },
-          onNavigateRoute: widget.router.navigateTo,
+          onNavigateRoute: _navigateToRoute,
         );
       case TasksRouteKind.overview:
         return TasksOverviewView(
           activeSubTab: route.subTab ?? 'features',
           settings: widget.settings,
           isSignedIn: signedIn,
+          strings: copy,
           onPrimaryCta: () {
             if (signedIn) {
-              widget.router.navigateTo('/workspace');
+              _navigateToRoute('/workspace');
             } else {
               _startWebSignIn();
             }
@@ -377,21 +411,22 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
           settings: widget.settings,
           authController: widget.authController,
           platformFilter: route.platformFilter,
+          strings: copy,
           onOpenUri: _handleOpenExternalUri,
-          onNavigateRoute: widget.router.navigateTo,
+          onNavigateRoute: _navigateToRoute,
         );
       case TasksRouteKind.about:
         return _CentralRedirectCard(
-          title: 'About Asodya',
-          body: 'Company story and background live centrally on asodya.com/about.',
+          title: copy.aboutRedirectTitle,
+          body: copy.aboutRedirectBody,
           buttonLabel: 'Open asodya.com/about',
           targetUri: widget.settings.aboutUri,
           onOpenUri: _handleOpenExternalUri,
         );
       case TasksRouteKind.contact:
         return _CentralRedirectCard(
-          title: 'Contact Support',
-          body: 'Support requests for Tasks route directly to supports.asodya.com.',
+          title: copy.contactRedirectTitle,
+          body: copy.contactRedirectBody,
           buttonLabel: 'Open Support Portal',
           targetUri: widget.settings.contactUri,
           onOpenUri: _handleOpenExternalUri,
@@ -404,32 +439,39 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
           onSignedIn: () async {
             await widget.legalCoordinator.syncWithAuthenticatedAccount();
             if (mounted) {
-              widget.router.navigateTo('/workspace');
+              _navigateToRoute('/workspace');
             }
           },
           onRetrySignIn: _startWebSignIn,
-          onReturnHome: () => widget.router.navigateTo('/'),
+          onReturnHome: () => _navigateToRoute('/'),
         );
       case TasksRouteKind.publicTask:
         return TasksPublicShareView(
           publicShareToken: route.publicShareToken ?? '',
           settings: widget.settings,
           tasksController: widget.tasksController,
-          onReturnHome: () => widget.router.navigateTo('/'),
+          onReturnHome: () => _navigateToRoute('/'),
           onSignIn: _startWebSignIn,
         );
       case TasksRouteKind.workspace:
+        if (route.signedOutUsesLanding) {
+          return TasksHomeView(
+            isSignedIn: false,
+            strings: copy,
+            onPrimaryCta: _startWebSignIn,
+            onNavigateRoute: _navigateToRoute,
+          );
+        }
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: AsodyaSpacing.xxl),
           child: AsodyaEmptyState(
             state: AsodyaVisualState.security,
-            title: 'Sign in to open your workspace',
-            body:
-                'Sign in with your Asodya account to access your workspaces, tasks, goals, and AI drafts.',
-            primaryActionLabel: 'Sign In',
+            title: copy.signInWorkspaceTitle,
+            body: copy.signInWorkspaceBody,
+            primaryActionLabel: copy.signInCta,
             onPrimaryAction: _startWebSignIn,
-            secondaryActionLabel: 'Back to Home',
-            onSecondaryAction: () => widget.router.navigateTo('/'),
+            secondaryActionLabel: copy.backHomeLabel,
+            onSecondaryAction: () => _navigateToRoute('/'),
           ),
         );
     }

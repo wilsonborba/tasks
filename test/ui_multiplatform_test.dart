@@ -1208,11 +1208,27 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Verify workspace shell, Admin shortcut (accessLevel == 1), avatar URL, and Rule 29 stamp.
+      // Verify workspace shell, bottom-left account panel shortcuts (accessLevel == 1), avatar URL, and Rule 29 stamp.
       expect(find.byType(AsodyaWorkspaceShell), findsOneWidget);
+      expect(
+        find.byKey(AsodyaWorkspaceShell.sidebarAccountTriggerKey),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(AsodyaWorkspaceShell.sidebarAccountTriggerKey),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(AsodyaWorkspaceShell.sidebarAccountPanelKey),
+        findsOneWidget,
+      );
       expect(find.byKey(AsodyaWorkspaceShell.adminShortcutKey), findsOneWidget);
       expect(find.byKey(AsodyaWorkspaceShell.profileShortcutKey), findsOneWidget);
       expect(find.byKey(AsodyaWorkspaceShell.supportShortcutKey), findsOneWidget);
+      await tester.tap(
+        find.byKey(AsodyaWorkspaceShell.sidebarAccountTriggerKey),
+      );
+      await tester.pumpAndSettle();
       expect(
         container.authController.avatarUrl,
         'https://api.asodya.com/user/avatar/v1/user-uuid-42',
@@ -1396,8 +1412,28 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(AsodyaWorkspaceShell.tabletRailKey), findsOneWidget);
-      expect(find.byKey(AsodyaWorkspaceShell.adminShortcutKey), findsNothing);
+      expect(find.byKey(AsodyaWorkspaceShell.tabletRailKey), findsNothing);
+      expect(
+        find.byKey(AsodyaWorkspaceShell.mobileDrawerButtonKey),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(AsodyaWorkspaceShell.mobileDrawerButtonKey));
+      await tester.pumpAndSettle();
+      expect(find.byKey(AsodyaWorkspaceShell.mobileDrawerKey), findsOneWidget);
+      expect(
+        find.byKey(AsodyaWorkspaceShell.drawerProfileShortcutKey),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(AsodyaWorkspaceShell.drawerSupportShortcutKey),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(AsodyaWorkspaceShell.drawerAdminShortcutKey),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(AsodyaWorkspaceShell.mobileDrawerCloseKey));
+      await tester.pumpAndSettle();
 
       // Mobile breakpoint (390 x 844) renders bottom nav bar and opens modal sheet inspector.
       _setViewport(tester, const Size(390, 844));
@@ -2065,6 +2101,442 @@ void main() {
       await tester.tap(find.text('Write release checklist'));
       await tester.pumpAndSettle();
       expect(find.byKey(AsodyaWorkspaceCard.accentStripeKey), findsOneWidget);
+    });
+
+    testWidgets('AS3.CHROME.MATRIX.01 enforces 2-element 56px top bar at 390px and 768px and clean desktop chrome at 1440px', (
+      WidgetTester tester,
+    ) async {
+      for (final Size viewport in const <Size>[
+        Size(390, 844),
+        Size(768, 1024),
+        Size(1440, 900),
+      ]) {
+        _setViewport(tester, viewport);
+        final TasksAppContainer publicContainer = _buildContainer();
+        addTearDown(publicContainer.dispose);
+
+        await tester.pumpWidget(
+          TasksApp(
+            key: ValueKey<String>('matrix_pub_${viewport.width.toInt()}'),
+            container: publicContainer,
+            initialVersionInfo: _testVersion,
+            isWebOverride: true,
+            initialRoute: '/',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final Finder topBar = find.byKey(AsodyaPublicShell.topBarKey);
+        expect(topBar, findsOneWidget);
+        if (viewport.width < 1024) {
+          expect(
+            tester.getSize(topBar).height,
+            AsodyaSpacing.mobileHeaderHeight,
+          );
+          expect(
+            find.descendant(
+              of: topBar,
+              matching: find.byKey(AsodyaPublicShell.brandButtonKey),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: topBar,
+              matching: find.byKey(AsodyaPublicShell.mobileMenuButtonKey),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: topBar,
+              matching: find.byType(AsodyaThemeToggle),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: topBar,
+              matching: find.byType(AsodyaLanguageSelector),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: topBar,
+              matching: find.byKey(AsodyaPublicShell.signInButtonKey),
+            ),
+            findsNothing,
+          );
+
+          await tester.tap(find.byKey(AsodyaPublicShell.mobileMenuButtonKey));
+          await tester.pumpAndSettle();
+          final Finder drawer = find.byKey(AsodyaPublicShell.mobileDrawerKey);
+          expect(drawer, findsOneWidget);
+          expect(
+            tester.getSize(drawer).width,
+            viewport.width >= 600
+                ? AsodyaSpacing.tabletDrawerWidth
+                : AsodyaSpacing.mobileDrawerWidth,
+          );
+          expect(
+            find.descendant(
+              of: drawer,
+              matching: find.byType(AsodyaThemeToggle),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: drawer,
+              matching: find.byType(AsodyaLanguageSelector),
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(find.byKey(AsodyaPublicShell.mobileDrawerCloseKey));
+          await tester.pumpAndSettle();
+        } else {
+          expect(
+            tester.getSize(topBar).height,
+            AsodyaSpacing.publicDesktopTopBarHeight,
+          );
+          expect(
+            find.byKey(AsodyaPublicShell.mobileMenuButtonKey),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: topBar,
+              matching: find.byType(AsodyaLanguageSelector),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: topBar,
+              matching: find.byType(AsodyaThemeToggle),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: topBar,
+              matching: find.byKey(AsodyaPublicShell.signInButtonKey),
+            ),
+            findsOneWidget,
+          );
+        }
+      }
+
+      // Workspace Desktop 1440px: top bar stays clean, sidebar bottom owns account/theme/language.
+      _setViewport(tester, const Size(1440, 900));
+      final TasksAppContainer wsContainer = _buildContainer(
+        authRepo: _StubAuthRepo(
+          session: const AuthSessionUser(
+            userUuidId: 'user-uuid-42',
+            email: 'wilson@asodya.com',
+            firstName: 'Wilson',
+            accessLevel: 1,
+          ),
+        ),
+      );
+      addTearDown(wsContainer.dispose);
+      await wsContainer.authController.checkSession(loadLegalConsent: false);
+
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('matrix_ws_desktop'),
+          container: wsContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/workspace',
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final Finder wsTopBar = find.byKey(AsodyaWorkspaceShell.topBarKey);
+      expect(wsTopBar, findsOneWidget);
+      expect(
+        tester.getSize(wsTopBar).height,
+        AsodyaSpacing.workspaceDesktopTopBarHeight,
+      );
+      expect(
+        find.descendant(
+          of: wsTopBar,
+          matching: find.byType(AsodyaThemeToggle),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: wsTopBar,
+          matching: find.byType(AsodyaLanguageSelector),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: wsTopBar,
+          matching: find.byType(AsodyaUserAvatar),
+        ),
+        findsNothing,
+      );
+
+      await tester.tap(
+        find.byKey(AsodyaWorkspaceShell.sidebarAccountTriggerKey),
+      );
+      await tester.pumpAndSettle();
+      final Finder panel = find.byKey(
+        AsodyaWorkspaceShell.sidebarAccountPanelKey,
+      );
+      expect(panel, findsOneWidget);
+      expect(
+        find.descendant(of: panel, matching: find.byType(AsodyaThemeToggle)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: panel,
+          matching: find.byType(AsodyaLanguageSelector),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: panel,
+          matching: find.byKey(AsodyaWorkspaceShell.sidebarSignOutKey),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Supports live EN, PT, and TH language switching with persistence across public and workspace views', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(1440, 900));
+      final InMemoryPreferencesStore store = InMemoryPreferencesStore();
+      final TasksAppContainer container = TasksAppContainer.create(
+        settings: const AppSettings(),
+        preferencesStore: store,
+        secureStorage: InMemorySecureSessionStorage(),
+        authRepositoryOverride: _StubAuthRepo(session: null),
+        workspacesRepositoryOverride: _StubWorkspacesRepo(),
+        tasksRepositoryOverride: _StubTasksRepo(),
+        planningRepositoryOverride: _StubPlanningRepo(),
+        draftsRepositoryOverride: _StubDraftsRepo(),
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          container: container,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Turn intent\ninto motion.'), findsOneWidget);
+
+      await tester.tap(find.byKey(AsodyaLanguageSelector.buttonKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AsodyaLanguageSelector.optionKey('pt')));
+      await tester.pumpAndSettle();
+
+      expect(container.preferences.preferences.localeCode, 'pt');
+      expect(find.text('Transforme intencao\nem movimento.'), findsOneWidget);
+      expect(await store.readString('tasks.preferences.locale'), 'pt');
+
+      await tester.tap(find.byKey(AsodyaLanguageSelector.buttonKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AsodyaLanguageSelector.optionKey('th')));
+      await tester.pumpAndSettle();
+
+      expect(container.preferences.preferences.localeCode, 'th');
+      expect(find.text('เปลี่ยนความตั้งใจ\nให้เป็นความคืบหน้า'), findsOneWidget);
+      expect(await store.readString('tasks.preferences.locale'), 'th');
+    });
+
+    testWidgets('Auto-enters workspace on / when signed in, resolves /tasks/<id> and /drafts/<id> deep links, and degrades gracefully when signed out', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(1280, 900));
+      final _StubTasksRepo tasksRepo = _StubTasksRepo()
+        ..tasks.add(
+          TaskSummary(
+            id: 'task-anno-42',
+            workspaceId: 'ws-annotations',
+            title: 'Review highlighted specification note',
+            ownerAppId: 'annotations',
+            createdViaAppId: 'annotations',
+            actor: const Actor(actorType: ActorType.human, actorId: 'user-uuid-42'),
+            taskKind: TaskKind.todo,
+            status: TaskStatus.todo,
+            priority: 2,
+            isImportant: true,
+            position: 0,
+            visibility: 'private',
+            revision: 1,
+            hasBody: true,
+            createdAt: '2026-12-27T00:00:00Z',
+            updatedAt: '2026-12-27T00:00:00Z',
+          ),
+        );
+
+      // 1. Initial load on / when signed in enters workspace automatically.
+      final TasksAppContainer signedInHomeContainer = _buildContainer(
+        authRepo: _StubAuthRepo(
+          session: const AuthSessionUser(
+            userUuidId: 'user-uuid-42',
+            email: 'wilson@asodya.com',
+            firstName: 'Wilson',
+          ),
+        ),
+        tasksRepo: tasksRepo,
+      );
+      addTearDown(signedInHomeContainer.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('signed_in_auto_ws'),
+          container: signedInHomeContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/',
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AsodyaWorkspaceShell), findsOneWidget);
+
+      // 2. Explicit click on sidebar logo returns to / public home without bouncing back.
+      await tester.tap(find.byType(AsodyaLogo).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(AsodyaPublicShell), findsOneWidget);
+      expect(find.byKey(TasksHomeView.primaryCtaKey), findsOneWidget);
+      expect(find.text('Open Workspace'), findsOneWidget);
+
+      // 3. Signed-in /tasks/task-anno-42 deep link switches workspace and opens TaskDetailInspector.
+      final TasksAppContainer deepLinkContainer = _buildContainer(
+        authRepo: _StubAuthRepo(
+          session: const AuthSessionUser(
+            userUuidId: 'user-uuid-42',
+            email: 'wilson@asodya.com',
+            firstName: 'Wilson',
+          ),
+        ),
+        tasksRepo: tasksRepo,
+      );
+      addTearDown(deepLinkContainer.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('deep_link_task'),
+          container: deepLinkContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/tasks/task-anno-42',
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AsodyaWorkspaceShell), findsOneWidget);
+      expect(
+        deepLinkContainer.workspacesController.activeWorkspaceId,
+        'ws-annotations',
+      );
+      expect(
+        deepLinkContainer.tasksController.selectedTask?.id,
+        'task-anno-42',
+      );
+      expect(find.byKey(TaskDetailInspector.inspectorKey), findsOneWidget);
+
+      // 4. Signed-in /drafts/draft-1 deep link opens AI Drafts Inbox with draft-1 loaded.
+      final TasksAppContainer draftLinkContainer = _buildContainer(
+        authRepo: _StubAuthRepo(
+          session: const AuthSessionUser(
+            userUuidId: 'user-uuid-42',
+            email: 'wilson@asodya.com',
+            firstName: 'Wilson',
+          ),
+        ),
+        tasksRepo: tasksRepo,
+      );
+      addTearDown(draftLinkContainer.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('deep_link_draft'),
+          container: draftLinkContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/drafts/draft-1',
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AsodyaWorkspaceShell), findsOneWidget);
+      expect(
+        find.text('Follow up on gateway release notes'),
+        findsOneWidget,
+      );
+
+      // 5. Signed-out /tasks/<id> and /drafts/<id> render public landing gracefully.
+      for (final String path in const <String>[
+        '/tasks/task-anno-42',
+        '/drafts/draft-1',
+      ]) {
+        final TasksAppContainer signedOutContainer = _buildContainer(
+          authRepo: _StubAuthRepo(session: null),
+        );
+        addTearDown(signedOutContainer.dispose);
+        await tester.pumpWidget(
+          TasksApp(
+            key: ValueKey<String>('signed_out_$path'),
+            container: signedOutContainer,
+            initialVersionInfo: _testVersion,
+            isWebOverride: true,
+            initialRoute: path,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(AsodyaPublicShell), findsOneWidget);
+        expect(find.byKey(TasksHomeView.primaryCtaKey), findsOneWidget);
+      }
+    });
+
+    test('AS3.COPY.PLAIN.01 rejects internal database/vendor jargon in UI copy', () {
+      final List<File> presentationDartFiles = Directory('lib/presentation')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((File f) => f.path.endsWith('.dart'))
+          .toList();
+      final List<File> i18nDartFiles = Directory('lib/core/i18n')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((File f) => f.path.endsWith('.dart'))
+          .toList();
+
+      final RegExp forbiddenUiPattern = RegExp(
+        'postgre'
+        'sql|couch'
+        'db|supa'
+        'base|red'
+        'is|access_level ==',
+        caseSensitive: false,
+      );
+      for (final File file in <File>[...presentationDartFiles, ...i18nDartFiles]) {
+        final String content = file.readAsStringSync();
+        expect(
+          forbiddenUiPattern.hasMatch(content),
+          isFalse,
+          reason: 'Internal jargon found in ${file.path}',
+        );
+      }
     });
   });
 }

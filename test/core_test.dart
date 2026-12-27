@@ -14,6 +14,7 @@ import 'package:tasks/core/version_info.dart';
 import 'package:tasks/dal/local/preferences_adapter.dart';
 import 'package:tasks/dal/local/version_asset_loader.dart';
 import 'package:tasks/dal/remote/version_loader.dart';
+import 'package:tasks/presentation/frontend/handlers/app_router_controller.dart';
 import 'package:tasks/presentation/frontend/handlers/preferences_controller.dart';
 
 class _FakeAssetBundle extends CachingAssetBundle {
@@ -277,6 +278,35 @@ void main() {
 
       await restored.toggleLightDark(Brightness.dark);
       expect(restored.themeMode, ThemeMode.light);
+    });
+  });
+
+  group('TasksRoute deep-link and sync parsing', () {
+    test('parses /tasks/<id>, /v1/tasks/<id>, /workspace?task=<id>, /drafts/<id>, and /sync tokens', () {
+      final TasksRoute taskDeep = TasksRoute.parse('/tasks/t-123');
+      expect(taskDeep.kind, TasksRouteKind.workspace);
+      expect(taskDeep.focusedTaskId, 't-123');
+      expect(taskDeep.signedOutUsesLanding, isTrue);
+
+      final TasksRoute v1TaskDeep = TasksRoute.parse('/v1/tasks/t-456');
+      expect(v1TaskDeep.kind, TasksRouteKind.workspace);
+      expect(v1TaskDeep.focusedTaskId, 't-456');
+
+      final TasksRoute wsQuery = TasksRoute.parse('/workspace?task=t-789');
+      expect(wsQuery.kind, TasksRouteKind.workspace);
+      expect(wsQuery.focusedTaskId, 't-789');
+      expect(wsQuery.signedOutUsesLanding, isFalse);
+
+      final TasksRoute draftDeep = TasksRoute.parse('/drafts/d-321');
+      expect(draftDeep.kind, TasksRouteKind.workspace);
+      expect(draftDeep.focusedDraftId, 'd-321');
+      expect(draftDeep.opensDrafts, isTrue);
+      expect(draftDeep.signedOutUsesLanding, isTrue);
+
+      final TasksRoute syncRoute =
+          TasksRoute.parse('/sync?auth_exchange_token=tok_abc');
+      expect(syncRoute.kind, TasksRouteKind.sync);
+      expect(syncRoute.syncToken, 'tok_abc');
     });
   });
 }

@@ -5,6 +5,7 @@ library;
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/logs.dart';
 import 'core/preferences.dart';
@@ -228,16 +229,20 @@ class TasksApp extends StatefulWidget {
 }
 
 class _TasksAppState extends State<TasksApp> {
-  late AppRouterController _router;
-  AppVersionInfo? _versionInfo;
+  late final ValueNotifier<AppRouterController> _routerNotifier;
+  late final ValueNotifier<AppVersionInfo> _versionNotifier;
+
+  AppRouterController get _router => _routerNotifier.value;
 
   @override
   void initState() {
     super.initState();
-    _versionInfo = widget.initialVersionInfo;
-    _router = _createRouter();
+    _versionNotifier = ValueNotifier<AppVersionInfo>(
+      widget.initialVersionInfo ?? fallbackAppVersionInfo,
+    );
+    _routerNotifier = ValueNotifier<AppRouterController>(_createRouter());
     widget.container.preferences.load();
-    if (_versionInfo == null) {
+    if (widget.initialVersionInfo == null) {
       _loadVersion();
     }
   }
@@ -245,12 +250,17 @@ class _TasksAppState extends State<TasksApp> {
   @override
   void didUpdateWidget(covariant TasksApp oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.initialVersionInfo != null &&
+        widget.initialVersionInfo != oldWidget.initialVersionInfo) {
+      _versionNotifier.value = widget.initialVersionInfo!;
+    }
     if (oldWidget.container != widget.container ||
         oldWidget.initialRoute != widget.initialRoute ||
         oldWidget.isWebOverride != widget.isWebOverride ||
         oldWidget.platformOverride != widget.platformOverride) {
-      _router.dispose();
-      _router = _createRouter();
+      final AppRouterController previous = _router;
+      _routerNotifier.value = _createRouter();
+      previous.dispose();
     }
   }
 
@@ -268,7 +278,9 @@ class _TasksAppState extends State<TasksApp> {
 
   @override
   void dispose() {
-    _router.dispose();
+    _routerNotifier.value.dispose();
+    _routerNotifier.dispose();
+    _versionNotifier.dispose();
     super.dispose();
   }
 
@@ -276,20 +288,51 @@ class _TasksAppState extends State<TasksApp> {
     try {
       final AppVersionInfo loaded = await widget.container.versionLoader.load();
       if (mounted) {
-        setState(() {
-          _versionInfo = loaded;
-        });
+        _versionNotifier.value = loaded;
       }
     } catch (_) {
       // Fall back cleanly to bundled metadata in isolated test environments.
     }
   }
 
+  Widget _buildEntry(BuildContext context, PreferencesController prefs) {
+    if (widget.home != null) {
+      return widget.home!;
+    }
+    return ValueListenableBuilder<AppRouterController>(
+      valueListenable: _routerNotifier,
+      builder: (BuildContext context, AppRouterController router, Widget? _) {
+        return ValueListenableBuilder<AppVersionInfo>(
+          valueListenable: _versionNotifier,
+          builder: (
+            BuildContext context,
+            AppVersionInfo resolvedVersion,
+            Widget? _,
+          ) {
+            return TasksRootRouterView(
+              settings: widget.container.settings,
+              versionInfo: resolvedVersion,
+              router: router,
+              preferences: prefs,
+              authGateway: widget.container.authGateway,
+              legalCoordinator: widget.container.legalCoordinator,
+              authController: widget.container.authController,
+              workspacesController: widget.container.workspacesController,
+              tasksController: widget.container.tasksController,
+              planningController: widget.container.planningController,
+              draftsController: widget.container.draftsController,
+              autoCheckSession: widget.autoCheckSession,
+              initialConsentAccepted: widget.initialConsentAccepted,
+              avatarImageProviderOverride: widget.avatarImageProviderOverride,
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final AppVersionInfo resolvedVersion =
-        _versionInfo ?? fallbackAppVersionInfo;
-
     return ListenableBuilder(
       listenable: widget.container.preferences,
       builder: (BuildContext context, Widget? child) {
@@ -302,23 +345,13 @@ class _TasksAppState extends State<TasksApp> {
           themeMode: prefs.themeMode,
           locale: prefs.locale,
           supportedLocales: PreferencesController.supportedLocales,
-          home: widget.home ??
-              TasksRootRouterView(
-                settings: widget.container.settings,
-                versionInfo: resolvedVersion,
-                router: _router,
-                preferences: prefs,
-                authGateway: widget.container.authGateway,
-                legalCoordinator: widget.container.legalCoordinator,
-                authController: widget.container.authController,
-                workspacesController: widget.container.workspacesController,
-                tasksController: widget.container.tasksController,
-                planningController: widget.container.planningController,
-                draftsController: widget.container.draftsController,
-                autoCheckSession: widget.autoCheckSession,
-                initialConsentAccepted: widget.initialConsentAccepted,
-                avatarImageProviderOverride: widget.avatarImageProviderOverride,
-              ),
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          onGenerateRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            builder: (BuildContext context) => _buildEntry(context, prefs),
+          ),
+          onUnknownRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            builder: (BuildContext context) => _buildEntry(context, prefs),
+          ),
         );
       },
     );

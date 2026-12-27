@@ -4,6 +4,7 @@ library;
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/i18n/tasks_strings.dart';
 import '../../../../core/settings.dart';
 import '../../../../domain/models/schedule_models.dart';
 import '../../../../domain/services/recurrence_engine.dart';
@@ -20,6 +21,7 @@ class TasksOverviewView extends StatelessWidget {
     required this.isSignedIn,
     required this.onPrimaryCta,
     required this.onOpenUri,
+    this.strings,
   });
 
   final String activeSubTab;
@@ -27,6 +29,7 @@ class TasksOverviewView extends StatelessWidget {
   final bool isSignedIn;
   final VoidCallback onPrimaryCta;
   final ValueChanged<Uri> onOpenUri;
+  final TasksStrings? strings;
 
   static const List<AsodyaPublicSubTab> subTabs = <AsodyaPublicSubTab>[
     AsodyaPublicSubTab(
@@ -61,6 +64,7 @@ class TasksOverviewView extends StatelessWidget {
   Widget _buildFeaturesTab(BuildContext context) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
     final TextTheme textTheme = Theme.of(context).textTheme;
+    final TasksStrings copy = strings ?? TasksStrings.forCode('en');
     final bool isPhone =
         AsodyaSpacing.isMobile(MediaQuery.sizeOf(context).width);
     final double sectionGap = isPhone ? 48.0 : 72.0;
@@ -109,11 +113,10 @@ class TasksOverviewView extends StatelessWidget {
           tokens,
           textTheme,
           isPhone: isPhone,
-          title: 'From Daily To-Do to Full Workspace',
-          lead:
-              'Keep everyday lists calm while unlocking structured engineering workflows on demand.',
+          title: copy.overviewTitle,
+          lead: copy.overviewLead,
           trailing: AsodyaButton(
-            label: isSignedIn ? 'Open Workspace' : 'Sign In',
+            label: isSignedIn ? copy.openWorkspaceCta : copy.signInCta,
             size: AsodyaButtonSize.medium,
             onPressed: onPrimaryCta,
           ),
@@ -140,6 +143,7 @@ class TasksOverviewView extends StatelessWidget {
   Widget _buildWorkflowTab(BuildContext context) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
     final TextTheme textTheme = Theme.of(context).textTheme;
+    final TasksStrings copy = strings ?? TasksStrings.forCode('en');
     final bool isPhone =
         AsodyaSpacing.isMobile(MediaQuery.sizeOf(context).width);
     final double sectionGap = isPhone ? 48.0 : 72.0;
@@ -198,7 +202,7 @@ class TasksOverviewView extends StatelessWidget {
           tokens,
           textTheme,
           isPhone: isPhone,
-          title: 'What, When, Who, and Why Stay Independent',
+          title: copy.workflowTitle,
           lead:
               'Each layer is optional so simple tasks never carry unwanted overhead.',
         ),
