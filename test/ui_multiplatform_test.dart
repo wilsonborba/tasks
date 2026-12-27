@@ -189,7 +189,8 @@ class _StubAuthRepo implements AuthRepository {
             downloadUrl: Uri.parse(
               'https://api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz',
             ),
-            installCommand: 'curl -fsSL https://tasks.asodya.com/install.sh | bash',
+            installCommand:
+                'curl -fsSL https://api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz | tar -xz',
           ),
         ),
         DownloadPlatform.macos: PlatformReleaseLookup(
@@ -1700,6 +1701,93 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(find.text('AI Drafts Inbox'), findsWidgets);
+    });
+
+    testWidgets('Downloads view renders 4 platform cards, proxied api.asodya.com links, source clone box, and manual iOS dialog cleanly in Light & Dark modes', (
+      WidgetTester tester,
+    ) async {
+      for (final ThemeMode mode in <ThemeMode>[
+        ThemeMode.light,
+        ThemeMode.dark,
+      ]) {
+        for (final Size viewport in const <Size>[
+          Size(340, 720),
+          Size(390, 844),
+          Size(768, 1024),
+          Size(1280, 900),
+          Size(1440, 900),
+        ]) {
+          _setViewport(tester, viewport);
+          final List<Uri> opened = <Uri>[];
+          final TasksAppContainer container = _buildContainer();
+          addTearDown(container.dispose);
+          await container.preferences.setThemeMode(mode);
+
+          await tester.pumpWidget(
+            TasksApp(
+              key: ValueKey<String>(
+                'dl_${mode.name}_${viewport.width.toInt()}',
+              ),
+              container: container,
+              initialVersionInfo: _testVersion,
+              isWebOverride: true,
+              initialRoute: '/downloads',
+              onOpenExternalUri: (Uri uri) async {
+                opened.add(uri);
+                return true;
+              },
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          for (final DownloadPlatform platform in DownloadPlatform.values) {
+            expect(
+              find.byKey(TasksDownloadsView.platformCardKey(platform)),
+              findsOneWidget,
+            );
+          }
+          expect(find.byKey(TasksDownloadsView.sourceCommandKey), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (Widget w) =>
+                  w is SelectableText &&
+                  (w.data ?? '').contains(
+                    'api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz',
+                  ),
+            ),
+            findsWidgets,
+          );
+
+          if (viewport.width == 1280 && mode == ThemeMode.light) {
+            for (final DownloadPlatform p in <DownloadPlatform>[
+              DownloadPlatform.linux,
+              DownloadPlatform.macos,
+              DownloadPlatform.android,
+            ]) {
+              final Finder btn = find.byKey(
+                TasksDownloadsView.platformDownloadKey(p),
+              );
+              await tester.ensureVisible(btn);
+              await tester.tap(btn);
+              await tester.pumpAndSettle();
+            }
+            expect(opened.length, 3);
+            for (final Uri uri in opened) {
+              expect(uri.host, 'api.asodya.com');
+              expect(uri.path, startsWith('/apps/tasks/v1/downloads/'));
+            }
+
+            await tester.ensureVisible(
+              find.byKey(TasksDownloadsView.iosGuideButtonKey),
+            );
+            await tester.tap(find.byKey(TasksDownloadsView.iosGuideButtonKey));
+            await tester.pumpAndSettle();
+            expect(find.text('Manual iOS and iPadOS Installation'), findsOneWidget);
+            await tester.tap(find.text('Close'));
+            await tester.pumpAndSettle();
+          }
+        }
+      }
     });
   });
 }

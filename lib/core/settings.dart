@@ -175,15 +175,20 @@ class AppSettings {
   Uri get authBaseUri => Uri.parse(_normalizedAuthUrl);
   Uri get authLoginUri => Uri.parse('$_normalizedAuthUrl$authLoginPath');
 
-  /// Canonical public GitHub links for release discovery.
+  /// Canonical public GitHub links for reference and source cloning.
   Uri get githubReleasesApiUri => Uri.parse(
         'https://api.github.com/repos/$githubOwner/$githubRepo/releases?per_page=30',
       );
   Uri get githubReleasesPageUri => Uri.parse(
         'https://github.com/$githubOwner/$githubRepo/releases',
       );
+  Uri get githubRepoPageUri => Uri.parse(
+        'https://github.com/$githubOwner/$githubRepo',
+      );
+  String get cloneCommand =>
+      'git clone https://github.com/$githubOwner/$githubRepo.git';
   String get linuxInstallCommand =>
-      'curl -fsSL $_normalizedTasksUrl/install.sh | bash';
+      'curl -fsSL $_normalizedApiBase$tasksApiPrefix/downloads/linux-x64/tar.gz | tar -xz';
 
   static String _trimTrailingSlash(String raw) {
     String result = raw.trim();
