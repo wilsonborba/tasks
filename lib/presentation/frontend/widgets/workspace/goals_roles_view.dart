@@ -80,7 +80,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
         }
         return 'List: ${binding.targetId}';
       case RoleTargetType.task:
-        for (final TaskSummary t in widget.tasksController.tasks) {
+        for (final TaskSummary t in widget.tasksController.allLoadedTasks) {
           if (t.id == binding.targetId) return 'Task: ${t.title}';
         }
         return 'Task: ${binding.targetId}';
@@ -106,7 +106,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
         }
         return 'List: ${link.targetId}';
       case GoalTargetType.task:
-        for (final TaskSummary t in widget.tasksController.tasks) {
+        for (final TaskSummary t in widget.tasksController.allLoadedTasks) {
           if (t.id == link.targetId) return 'Task: ${t.title}';
         }
         return 'Task: ${link.targetId}';
@@ -209,7 +209,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
                 ..._projectsWithLabels(),
               if (targetType == RoleTargetType.list) ..._listsWithLabels(),
               if (targetType == RoleTargetType.task)
-                for (final TaskSummary t in widget.tasksController.tasks)
+                for (final TaskSummary t in widget.tasksController.allLoadedTasks)
                   (t.id, t.title),
             ];
             if (targetChoices.isNotEmpty &&
@@ -528,7 +528,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
         builder: (BuildContext innerCtx, StateSetter setDialogState) {
           final List<(String, String)> choices = <(String, String)>[
             if (targetType == GoalTargetType.task)
-              for (final TaskSummary t in widget.tasksController.tasks)
+              for (final TaskSummary t in widget.tasksController.allLoadedTasks)
                 (t.id, t.title),
             if (targetType == GoalTargetType.list) ..._listsWithLabels(),
             if (targetType == GoalTargetType.project) ..._projectsWithLabels(),
