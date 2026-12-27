@@ -1679,7 +1679,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byType(AsodyaPublicShell), findsOneWidget);
-          if (route.startsWith('/overview')) {
+          if (route.startsWith('/overview') || route == '/downloads') {
             expect(find.byKey(AsodyaCard.accentStripeKey), findsNothing);
           }
         }
@@ -1923,6 +1923,122 @@ void main() {
           }
         }
       }
+    });
+
+    testWidgets('Task-native kinetic hero resolves theme-paired G5+G1 scenes, advances stages cleanly, and respects disableAnimations', (
+      WidgetTester tester,
+    ) async {
+      expect(Directory('assets').existsSync(), isFalse);
+      for (final String path in <String>[
+        'web/favicon.png',
+        'web/icons/Icon-192.png',
+        'web/icons/Icon-512.png',
+        'web/icons/Icon-maskable-192.png',
+        'web/icons/Icon-maskable-512.png',
+        TasksHomeView.lightHeroSceneAsset,
+        TasksHomeView.darkHeroSceneAsset,
+        '.github/workflows/apple-release.yml',
+      ]) {
+        expect(File(path).existsSync(), isTrue, reason: 'Missing $path');
+      }
+
+      _setViewport(tester, const Size(1280, 900));
+      for (final (ThemeMode mode, String expectedAsset) in <(ThemeMode, String)>[
+        (ThemeMode.light, TasksHomeView.lightHeroSceneAsset),
+        (ThemeMode.dark, TasksHomeView.darkHeroSceneAsset),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey<String>('hero_scene_${mode.name}'),
+            theme: AsodyaTheme.light(),
+            darkTheme: AsodyaTheme.dark(),
+            themeMode: mode,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(AsodyaSpacing.xl),
+                child: TasksHomeView(
+                  isSignedIn: false,
+                  onPrimaryCta: () {},
+                  onNavigateRoute: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(TasksHomeView.kineticStripKey), findsOneWidget);
+        expect(find.byKey(TasksHomeView.heroSceneKey), findsOneWidget);
+        final Image scene =
+            tester.widget<Image>(find.byKey(TasksHomeView.heroSceneKey));
+        final AssetImage provider = scene.image as AssetImage;
+        expect(provider.assetName, expectedAsset);
+
+        // Kinetic strip advances smoothly through Capture -> Schedule -> Complete.
+        await tester.pump(const Duration(milliseconds: 2450));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 2450));
+        await tester.pumpAndSettle();
+      }
+
+      // Reduced motion disables timer cycling and renders static Complete stage.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AsodyaTheme.light(),
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(AsodyaSpacing.xl),
+                child: TasksHomeView(
+                  isSignedIn: false,
+                  onPrimaryCta: () {},
+                  onNavigateRoute: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(TasksHomeView.kineticStageKey(2)), findsOneWidget);
+    });
+
+    testWidgets('AS3.LAWS.v1 workspace applies accent stripe strictly to the selected task card', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(1280, 900));
+      const AuthSessionUser user = AuthSessionUser(
+        userUuidId: 'user-uuid-42',
+        email: 'wilson@asodya.com',
+        firstName: 'Wilson',
+        accessLevel: 1,
+      );
+      final TasksAppContainer container = _buildContainer(
+        authRepo: _StubAuthRepo(session: user),
+      );
+      addTearDown(container.dispose);
+      await container.authController.checkSession(loadLegalConsent: false);
+
+      await tester.pumpWidget(
+        TasksApp(
+          container: container,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/workspace',
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Zero decorative stripes on KPI metric tiles, quick-add box, or unselected tasks.
+      expect(find.byKey(AsodyaCard.accentStripeKey), findsNothing);
+      expect(find.byKey(AsodyaWorkspaceCard.accentStripeKey), findsNothing);
+
+      // Selecting one task activates the single left selection stripe.
+      await tester.tap(find.text('Write release checklist'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(AsodyaWorkspaceCard.accentStripeKey), findsOneWidget);
     });
   });
 }

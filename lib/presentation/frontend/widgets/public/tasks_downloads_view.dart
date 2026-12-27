@@ -186,8 +186,6 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
                 final Widget sourceCard = AsodyaCard(
                   key: TasksDownloadsView.sourceCommandKey,
                   maxWidth: 640,
-                  accentEdge: AsodyaAccentEdge.left,
-                  accentColor: tokens.brandPurple,
                   padding: const EdgeInsets.all(AsodyaSpacing.lg),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -217,8 +215,6 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
                 );
                 final Widget updatesCard = AsodyaCard(
                   maxWidth: 640,
-                  accentEdge: AsodyaAccentEdge.left,
-                  accentColor: tokens.brandCyan,
                   padding: const EdgeInsets.all(AsodyaSpacing.lg),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -343,8 +339,6 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
     return AsodyaCard(
       key: TasksDownloadsView.platformCardKey(platform),
       maxWidth: null,
-      accentEdge: AsodyaAccentEdge.left,
-      accentColor: available ? tokens.brandGreen : tokens.border,
       padding: const EdgeInsets.all(AsodyaSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

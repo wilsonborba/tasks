@@ -41,11 +41,13 @@ class _AiDraftsViewState extends State<AiDraftsView> {
   String? _loadedDetailId;
   bool _busy = false;
   String? _banner;
+  bool _bannerIsError = false;
 
   Future<void> _openDraft(AiDraftSummary draft) async {
     setState(() {
       _busy = true;
       _banner = null;
+      _bannerIsError = false;
     });
     try {
       final AiDraftDetail detail =
@@ -64,6 +66,7 @@ class _AiDraftsViewState extends State<AiDraftsView> {
         setState(() {
           _busy = false;
           _banner = 'Could not load draft details.';
+          _bannerIsError = true;
         });
       }
     }
@@ -167,6 +170,7 @@ class _AiDraftsViewState extends State<AiDraftsView> {
           _loadedDetailId = null;
           _banner =
               'Created ${res.createdTasks.length} task${res.createdTasks.length == 1 ? '' : 's'} from draft.';
+          _bannerIsError = false;
         });
         widget.onDraftApplied();
       }
@@ -175,6 +179,7 @@ class _AiDraftsViewState extends State<AiDraftsView> {
         setState(() {
           _busy = false;
           _banner = 'Could not apply draft.';
+          _bannerIsError = true;
         });
       }
     }
@@ -189,6 +194,7 @@ class _AiDraftsViewState extends State<AiDraftsView> {
           _busy = false;
           _loadedDetailId = null;
           _banner = 'Draft discarded.';
+          _bannerIsError = false;
         });
       }
     } catch (_) {
@@ -196,6 +202,7 @@ class _AiDraftsViewState extends State<AiDraftsView> {
         setState(() {
           _busy = false;
           _banner = 'Could not discard draft.';
+          _bannerIsError = true;
         });
       }
     }
@@ -292,8 +299,6 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                   // Explicit AI07 capability gate notice for complex generation.
                   AsodyaCard(
                     maxWidth: 760,
-                    accentEdge: AsodyaAccentEdge.left,
-                    accentColor: tokens.brandCyan,
                     padding: const EdgeInsets.all(AsodyaSpacing.md),
                     child: Row(
                       children: <Widget>[
@@ -318,8 +323,11 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                     const SizedBox(height: AsodyaSpacing.md),
                     AsodyaBadge(
                       label: _banner!,
-                      tone: AsodyaBadgeTone.info,
-                      accentEdge: AsodyaAccentEdge.left,
+                      tone: _bannerIsError
+                          ? AsodyaBadgeTone.danger
+                          : AsodyaBadgeTone.info,
+                      accentEdge:
+                          _bannerIsError ? AsodyaAccentEdge.left : null,
                     ),
                   ],
                   const SizedBox(height: AsodyaSpacing.lg),
@@ -417,8 +425,8 @@ class _AiDraftsViewState extends State<AiDraftsView> {
 
     return AsodyaCard(
       maxWidth: 560,
-      accentEdge: AsodyaAccentEdge.left,
-      accentColor: selected ? tokens.brandPurple : tokens.brandCyan,
+      accentEdge: selected ? AsodyaAccentEdge.left : null,
+      accentColor: selected ? tokens.brandPurple : null,
       borderColor: selected ? tokens.brandPurple : tokens.border,
       padding: const EdgeInsets.all(AsodyaSpacing.md),
       onTap: () => _openDraft(draft),
@@ -471,8 +479,6 @@ class _AiDraftsViewState extends State<AiDraftsView> {
 
     return AsodyaCard(
       maxWidth: 680,
-      accentEdge: AsodyaAccentEdge.top,
-      accentColor: tokens.brandPurple,
       padding: const EdgeInsets.all(AsodyaSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -483,7 +489,6 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                 label: 'AI OUTPUT',
                 tone: AsodyaBadgeTone.info,
                 uppercase: true,
-                accentEdge: AsodyaAccentEdge.left,
               ),
               const SizedBox(width: AsodyaSpacing.sm),
               Expanded(

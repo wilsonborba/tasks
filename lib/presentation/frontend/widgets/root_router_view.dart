@@ -203,8 +203,6 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
             padding: const EdgeInsets.all(AsodyaSpacing.xl),
             child: AsodyaCard(
               maxWidth: AsodyaSpacing.formMaxWidth,
-              accentEdge: AsodyaAccentEdge.left,
-              accentColor: tokens.brandPurple,
               padding: const EdgeInsets.all(AsodyaSpacing.xl),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
