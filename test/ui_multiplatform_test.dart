@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:asodya_ui/asodya_ui.dart';
@@ -21,6 +22,7 @@ import 'package:tasks/presentation/frontend/components/tasks_common_widgets.dart
 import 'package:tasks/presentation/frontend/widgets/onboarding/tasks_native_onboarding_view.dart';
 import 'package:tasks/presentation/frontend/widgets/public/tasks_downloads_view.dart';
 import 'package:tasks/presentation/frontend/widgets/public/tasks_home_view.dart';
+import 'package:tasks/presentation/frontend/widgets/public/tasks_landing_visuals.dart';
 import 'package:tasks/presentation/frontend/widgets/workspace/ai_drafts_view.dart';
 import 'package:tasks/presentation/frontend/widgets/workspace/goals_roles_view.dart';
 import 'package:tasks/presentation/frontend/widgets/workspace/public_share_sheet.dart';
@@ -1313,7 +1315,15 @@ void main() {
 
       await tester.tap(find.byKey(GoalsRolesView.addRoleButtonKey));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'Husband');
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+        'Husband',
+      );
       await tester.tap(find.text('Create Role'));
       await tester.pumpAndSettle();
       expect(find.text('Husband'), findsOneWidget);
@@ -1396,6 +1406,300 @@ void main() {
       expect(find.byType(AsodyaPublicShell), findsOneWidget);
       expect(find.byType(AsodyaFloatingAvatar), findsNothing);
       expect(find.byKey(TasksHomeView.primaryCtaKey), findsOneWidget);
+    });
+  });
+
+  group('Landing Visuals, Single CTA, Hygiene & AS3.DASHBOARD.v2 Responsive Sweep', () {
+    test('web/index.html declares viewport-fit=cover and lib obeys DDD and palette hygiene', () {
+      final String html = File('web/index.html').readAsStringSync();
+      expect(
+        html,
+        contains('width=device-width, initial-scale=1.0, viewport-fit=cover'),
+      );
+
+      final List<File> dartFiles = Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((File f) => f.path.endsWith('.dart'))
+          .toList();
+      expect(dartFiles, isNotEmpty);
+
+      const List<String> forbiddenOrangeHex = <String>[
+        'FF9100',
+        'D95B00',
+        'F97316',
+        'EA580C',
+      ];
+
+      for (final File file in dartFiles) {
+        final String src = file.readAsStringSync();
+        expect(
+          src.contains('\u2014') || src.contains('\u2013'),
+          isFalse,
+          reason: 'Forbidden em/en dash found in ${file.path}',
+        );
+        for (final String hex in forbiddenOrangeHex) {
+          expect(
+            src.toUpperCase().contains(hex),
+            isFalse,
+            reason: 'Forbidden orange accent $hex found in ${file.path}',
+          );
+        }
+        if (file.path.startsWith('lib/core/') ||
+            file.path.startsWith('lib/domain/')) {
+          expect(
+            src.contains('package:flutter/material') ||
+                src.contains('package:flutter/widgets') ||
+                src.contains('package:flutter/cupertino') ||
+                src.contains('package:asodya_ui/presentation'),
+            isFalse,
+            reason: 'DDD violation in ${file.path}',
+          );
+        }
+      }
+    });
+
+    testWidgets('Landing / has strictly 1 hero primary CTA and rich visuals across 340px to 1440px in Light and Dark themes', (
+      WidgetTester tester,
+    ) async {
+      const List<Size> viewports = <Size>[
+        Size(340, 640),
+        Size(390, 844),
+        Size(768, 1024),
+        Size(1280, 800),
+        Size(1440, 900),
+      ];
+
+      for (final ThemeMode mode in <ThemeMode>[
+        ThemeMode.light,
+        ThemeMode.dark,
+      ]) {
+        for (final Size viewport in viewports) {
+          _setViewport(tester, viewport);
+          final TasksAppContainer container = _buildContainer();
+          addTearDown(container.dispose);
+          await container.preferences.setThemeMode(mode);
+
+          await tester.pumpWidget(
+            TasksApp(
+              key: ValueKey<String>(
+                'landing_${mode.name}_${viewport.width.toInt()}',
+              ),
+              container: container,
+              initialVersionInfo: _testVersion,
+              isWebOverride: true,
+              initialRoute: '/',
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(AsodyaPublicShell), findsOneWidget);
+          expect(find.byKey(TasksHomeView.heroSectionKey), findsOneWidget);
+          expect(find.byKey(TasksHomeView.primaryCtaKey), findsOneWidget);
+          expect(find.byType(HeroWorkspaceShowcaseVisual), findsOneWidget);
+          expect(find.byType(HierarchyKanbanVisual), findsOneWidget);
+          expect(find.byType(ScheduleRolesGoalsVisual), findsOneWidget);
+          expect(find.byType(EcosystemBentoGrid), findsOneWidget);
+          expect(find.byType(TasksCyber3dIcon), findsWidgets);
+
+          final int heroCtas = find
+              .descendant(
+                of: find.byKey(TasksHomeView.heroSectionKey),
+                matching: find.byType(AsodyaButton),
+              )
+              .evaluate()
+              .length;
+          expect(heroCtas, 1);
+
+          if (viewport.width < 600) {
+            expect(find.byType(AsodyaFloatingAvatar), findsNothing);
+          } else {
+            expect(find.byType(AsodyaFloatingAvatar), findsOneWidget);
+          }
+        }
+      }
+    });
+
+    testWidgets('/overview and /downloads render cleanly at 340px, 768px, and 1440px', (
+      WidgetTester tester,
+    ) async {
+      const List<Size> viewports = <Size>[
+        Size(340, 640),
+        Size(768, 1024),
+        Size(1440, 900),
+      ];
+
+      for (final String route in <String>['/overview', '/downloads']) {
+        for (final Size viewport in viewports) {
+          _setViewport(tester, viewport);
+          final TasksAppContainer container = _buildContainer();
+          addTearDown(container.dispose);
+
+          await tester.pumpWidget(
+            TasksApp(
+              key: ValueKey<String>('pub_${route}_${viewport.width.toInt()}'),
+              container: container,
+              initialVersionInfo: _testVersion,
+              isWebOverride: true,
+              initialRoute: route,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(AsodyaPublicShell), findsOneWidget);
+        }
+      }
+    });
+
+    testWidgets('AS3.DASHBOARD.v2 workspace forwards versioned avatar_url, searches, and avoids overflow across 320px to 1440px in Light and Dark themes', (
+      WidgetTester tester,
+    ) async {
+      const List<Size> viewports = <Size>[
+        Size(320, 640),
+        Size(390, 844),
+        Size(768, 1024),
+        Size(1280, 800),
+        Size(1440, 900),
+      ];
+      const AuthSessionUser versionedUser = AuthSessionUser(
+        userUuidId: 'user-uuid-42',
+        email: 'wilson@asodya.com',
+        firstName: 'Wilson',
+        accessLevel: 1,
+        avatarUrl:
+            'https://api.asodya.com/user/avatar/v1/user-uuid-42?v=ref-abc123',
+      );
+
+      for (final ThemeMode mode in <ThemeMode>[
+        ThemeMode.light,
+        ThemeMode.dark,
+      ]) {
+        for (final Size viewport in viewports) {
+          _setViewport(tester, viewport);
+          final TasksAppContainer container = _buildContainer(
+            authRepo: _StubAuthRepo(session: versionedUser),
+          );
+          addTearDown(container.dispose);
+          await container.preferences.setThemeMode(mode);
+          await container.authController.checkSession(loadLegalConsent: false);
+
+          await tester.pumpWidget(
+            TasksApp(
+              key: ValueKey<String>(
+                'ws_${mode.name}_${viewport.width.toInt()}',
+              ),
+              container: container,
+              initialVersionInfo: _testVersion,
+              isWebOverride: true,
+              initialRoute: '/workspace',
+              avatarImageProviderOverride: MemoryImage(_transparentPng),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(AsodyaWorkspaceShell), findsOneWidget);
+          expect(find.byType(AsodyaWorkspaceHeader), findsOneWidget);
+          expect(find.byType(AsodyaMetricStrip), findsOneWidget);
+          expect(find.byType(AsodyaWorkspaceCard), findsWidgets);
+
+          final AsodyaWorkspaceShell shell =
+              tester.widget<AsodyaWorkspaceShell>(
+            find.byType(AsodyaWorkspaceShell),
+          );
+          expect(shell.proportionalSidebar, isTrue);
+          expect(shell.useEndDrawer, isTrue);
+          expect(
+            shell.avatarUrlOverride,
+            'https://api.asodya.com/user/avatar/v1/user-uuid-42?v=ref-abc123',
+          );
+
+          if (viewport.width >= 1024) {
+            expect(
+              find.byKey(AsodyaWorkspaceShell.topBarSearchKey),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(AsodyaWorkspaceShell.primaryActionKey),
+              findsOneWidget,
+            );
+            expect(find.byType(AsodyaSidebarStatusCard), findsOneWidget);
+          } else {
+            expect(
+              find.byKey(AsodyaWorkspaceShell.mobileDrawerButtonKey),
+              findsOneWidget,
+            );
+          }
+        }
+      }
+    });
+
+    testWidgets('Top-bar search filters workspace views and Board/Goals/Drafts avoid overflow at 320px', (
+      WidgetTester tester,
+    ) async {
+      const AuthSessionUser user = AuthSessionUser(
+        userUuidId: 'user-uuid-42',
+        email: 'wilson@asodya.com',
+        firstName: 'Wilson',
+        accessLevel: 1,
+      );
+
+      // 1. Desktop search filters horizon list cleanly.
+      _setViewport(tester, const Size(1280, 800));
+      final TasksAppContainer desktopContainer = _buildContainer(
+        authRepo: _StubAuthRepo(session: user),
+      );
+      addTearDown(desktopContainer.dispose);
+      await desktopContainer.authController.checkSession(loadLegalConsent: false);
+
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('ws_search_desktop'),
+          container: desktopContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/workspace',
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Write release checklist'), findsOneWidget);
+      expect(find.text('Build Kanban columns'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(AsodyaWorkspaceShell.topBarSearchKey),
+        'Kanban',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Write release checklist'), findsNothing);
+      expect(find.text('Build Kanban columns'), findsOneWidget);
+
+      // 2. Narrow mobile (320x640) navigation across Board, Goals, and Drafts.
+      _setViewport(tester, const Size(320, 640));
+      final TasksAppContainer narrowContainer = _buildContainer(
+        authRepo: _StubAuthRepo(session: user),
+      );
+      addTearDown(narrowContainer.dispose);
+      await narrowContainer.authController.checkSession(loadLegalConsent: false);
+
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('ws_sections_320'),
+          container: narrowContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/workspace',
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (final String sectionId in <String>['board', 'goals', 'drafts']) {
+        await tester.tap(
+          find.byKey(AsodyaWorkspaceShell.bottomNavItemKey(sectionId)),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('AI Drafts Inbox'), findsWidgets);
     });
   });
 }
