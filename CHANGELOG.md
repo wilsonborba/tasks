@@ -1,6 +1,21 @@
 # Changelog
 
 
+## v1.2.0 - 2026-12-27
+
+
+### Chores
+
+- Synchronize development with v1.1.0
+
+- Synchronize feature line with v1.1.0
+
+
+### Features
+
+- Align Downloads view with Annotations and add packaging scripts
+
+
 ## v1.1.0 - 2026-12-27
 
 
@@ -9,6 +24,12 @@
 - Synchronize development with v1.0.0
 
 - Synchronize feature line with v1.0.0
+
+- Prepare Tasks v1.1.0
+
+- Promote Tasks v1.1.0 to development
+
+- Publish Tasks v1.1.0
 
 
 ### Features
