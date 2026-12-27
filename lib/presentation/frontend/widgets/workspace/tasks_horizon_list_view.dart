@@ -6,6 +6,7 @@ library;
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/api_envelope.dart';
 import '../../../../domain/models/task_models.dart';
 import '../../../../domain/services/recurrence_engine.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
@@ -147,7 +148,188 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
     setState(() => _expandedSubtasks.add(task.id));
     await widget.tasksController.loadSubtasks(
       task.id,
-      workspaceId: widget.filterWorkspaceId,
+      workspaceId: task.workspaceId,
+    );
+  }
+
+  Future<void> _confirmConvertToSubtask(
+    TaskSummary dragged,
+    TaskSummary target,
+  ) async {
+    if (dragged.id == target.id ||
+        dragged.parentTaskId == target.id ||
+        dragged.workspaceId != target.workspaceId) {
+      return;
+    }
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        key: const ValueKey<String>('tasks_confirm_nest_subtask_dialog'),
+        title: const Text('Convert to subtask?'),
+        content: Text(
+          'Make "${dragged.title}" a subtask of "${target.title}"?',
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+          ),
+          AsodyaButton(
+            key: const ValueKey<String>('tasks_confirm_nest_subtask_submit'),
+            label: 'Make Subtask',
+            size: AsodyaButtonSize.small,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    try {
+      await widget.tasksController.updateTask(
+        dragged.id,
+        UpdateTaskRequest(
+          parentTaskId: PatchValue<String>.value(target.id),
+          revision: dragged.revision,
+        ),
+      );
+      await widget.tasksController.loadSubtasks(
+        target.id,
+        workspaceId: target.workspaceId,
+      );
+      if (mounted) {
+        setState(() => _expandedSubtasks.add(target.id));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Moved "${dragged.title}" under "${target.title}" as a subtask.',
+            ),
+          ),
+        );
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.text)),
+        );
+      }
+    }
+  }
+
+  Widget _buildDraggableTaskRow(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TasksController ctrl,
+    TaskSummary task,
+  ) {
+    final Widget dragFeedback = Material(
+      elevation: 6,
+      color: Colors.transparent,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Opacity(
+          opacity: 0.92,
+          child: TaskSummaryCard(task: task, compact: true),
+        ),
+      ),
+    );
+
+    final Widget dragHandle = Tooltip(
+      message: 'Drag onto another task to make it a subtask',
+      child: Draggable<TaskSummary>(
+        key: ValueKey<String>('tasks_drag_handle_${task.id}'),
+        data: task,
+        maxSimultaneousDrags: 1,
+        feedback: dragFeedback,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+          child: Icon(
+            Icons.drag_indicator,
+            size: 16,
+            color: tokens.inkMuted,
+          ),
+        ),
+      ),
+    );
+
+    final Widget card = TaskSummaryCard(
+      task: task,
+      selected: ctrl.selectedTask?.id == task.id,
+      subtaskCount: ctrl.subtasksFor(task.id).length,
+      subtasksExpanded: _expandedSubtasks.contains(task.id),
+      dragHandle: dragHandle,
+      onTap: () => widget.onInspectTask(task),
+      onToggleComplete: () => ctrl.toggleTaskCompleted(task),
+      onToggleImportant: () => ctrl.updateTask(
+        task.id,
+        UpdateTaskRequest(
+          isImportant: !task.isImportant,
+          revision: task.revision,
+        ),
+      ),
+      onToggleSubtasks: () => _toggleSubtasks(task),
+    );
+
+    return DragTarget<TaskSummary>(
+      key: ValueKey<String>('tasks_drop_target_${task.id}'),
+      onWillAcceptWithDetails: (DragTargetDetails<TaskSummary> details) {
+        final TaskSummary dragged = details.data;
+        return dragged.id != task.id &&
+            dragged.parentTaskId != task.id &&
+            dragged.workspaceId == task.workspaceId;
+      },
+      onAcceptWithDetails: (DragTargetDetails<TaskSummary> details) {
+        _confirmConvertToSubtask(details.data, task);
+      },
+      builder: (
+        BuildContext context,
+        List<TaskSummary?> candidateData,
+        List<dynamic> rejectedData,
+      ) {
+        final bool isDropHover = candidateData.isNotEmpty;
+        final Widget decorated = AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          decoration: isDropHover
+              ? BoxDecoration(
+                  borderRadius: AsodyaRadius.cardBorder,
+                  border: Border.all(color: tokens.brandPurple, width: 2),
+                )
+              : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              card,
+              if (isDropHover)
+                Padding(
+                  padding: const EdgeInsets.only(
+                    left: AsodyaSpacing.md,
+                    bottom: AsodyaSpacing.xs,
+                  ),
+                  child: Text(
+                    'Drop to nest as a subtask of "${task.title}"',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.brandPurple,
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                ),
+            ],
+          ),
+        );
+
+        return LongPressDraggable<TaskSummary>(
+          key: ValueKey<String>('tasks_draggable_${task.id}'),
+          data: task,
+          delay: const Duration(milliseconds: 180),
+          maxSimultaneousDrags: 1,
+          feedback: dragFeedback,
+          childWhenDragging: Opacity(opacity: 0.4, child: card),
+          child: decorated,
+        );
+      },
     );
   }
 
@@ -467,22 +649,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                     )
                   else ...<Widget>[
                     for (final TaskSummary task in paged) ...<Widget>[
-                      TaskSummaryCard(
-                        task: task,
-                        selected: ctrl.selectedTask?.id == task.id,
-                        subtaskCount: ctrl.subtasksFor(task.id).length,
-                        subtasksExpanded: _expandedSubtasks.contains(task.id),
-                        onTap: () => widget.onInspectTask(task),
-                        onToggleComplete: () => ctrl.toggleTaskCompleted(task),
-                        onToggleImportant: () => ctrl.updateTask(
-                          task.id,
-                          UpdateTaskRequest(
-                            isImportant: !task.isImportant,
-                            revision: task.revision,
-                          ),
-                        ),
-                        onToggleSubtasks: () => _toggleSubtasks(task),
-                      ),
+                      _buildDraggableTaskRow(context, tokens, ctrl, task),
                       if (_expandedSubtasks.contains(task.id))
                         Padding(
                           padding: const EdgeInsets.only(

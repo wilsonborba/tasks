@@ -668,6 +668,7 @@ class CreateTaskRequest {
 @immutable
 class UpdateTaskRequest {
   const UpdateTaskRequest({
+    this.workspaceId,
     this.title,
     this.projectId = const PatchValue<String>.absent(),
     this.listId = const PatchValue<String>.absent(),
@@ -689,6 +690,7 @@ class UpdateTaskRequest {
     this.revision,
   });
 
+  final String? workspaceId;
   final String? title;
   final PatchValue<String> projectId;
   final PatchValue<String> listId;
@@ -711,6 +713,7 @@ class UpdateTaskRequest {
 
   Map<String, dynamic> toJson() {
     final Map<String, dynamic> map = <String, dynamic>{
+      if (workspaceId != null) 'workspace_id': workspaceId,
       if (title != null) 'title': title,
       if (taskKind != null) 'task_kind': taskKind!.value,
       if (status != null) 'status': status!.value,

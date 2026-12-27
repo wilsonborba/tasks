@@ -88,6 +88,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
   String _searchQuery = '';
   String? _openedDeepLinkTaskSheetId;
   final TextEditingController _searchController = TextEditingController();
+  bool _inspectorExpanded = false;
 
   @override
   void initState() {
@@ -238,12 +239,18 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
   Future<void> _switchWorkspace(String selection) async {
     widget.tasksController.clearSelectedTask();
     if (selection == TasksWorkspaceView.allWorkspacesFilterValue) {
-      setState(() => _workspaceFilterId = null);
+      setState(() {
+        _workspaceFilterId = null;
+        _inspectorExpanded = false;
+      });
       await _loadSectionTasks(_activeSectionId, workspaceFilterId: null);
       return;
     }
 
-    setState(() => _workspaceFilterId = selection);
+    setState(() {
+      _workspaceFilterId = selection;
+      _inspectorExpanded = false;
+    });
     await widget.workspacesController.selectWorkspace(selection);
     if (!mounted) {
       return;
@@ -393,6 +400,8 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                 task: detail,
                 settings: widget.settings,
                 tasksController: widget.tasksController,
+                workspacesController: widget.workspacesController,
+                planningController: widget.planningController,
                 workspaceAllowsPublicSharing:
                     ws?.allowPublicTaskSharing ?? true,
                 onClose: () {
@@ -423,7 +432,10 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
   }
 
   void _selectSection(String id) {
-    setState(() => _activeSectionId = id);
+    setState(() {
+      _activeSectionId = id;
+      _inspectorExpanded = false;
+    });
     _loadSectionTasks(id, workspaceFilterId: _workspaceFilterId);
   }
 
@@ -688,14 +700,24 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                 onPressed: () => _createTaskQuickDialog(workspaceId),
               ),
               secondaryPaneWidth: 380,
-              secondaryPane: isDesktop && selectedTask != null
+              secondaryPane: isDesktop &&
+                      selectedTask != null &&
+                      !_inspectorExpanded
                   ? TaskDetailInspector(
                       task: selectedTask,
                       settings: widget.settings,
                       tasksController: widget.tasksController,
+                      workspacesController: widget.workspacesController,
+                      planningController: widget.planningController,
                       workspaceAllowsPublicSharing:
                           activeWs?.allowPublicTaskSharing ?? true,
-                      onClose: widget.tasksController.clearSelectedTask,
+                      expanded: false,
+                      onToggleExpand: () =>
+                          setState(() => _inspectorExpanded = true),
+                      onClose: () {
+                        setState(() => _inspectorExpanded = false);
+                        widget.tasksController.clearSelectedTask();
+                      },
                       onOpenPublicRoute: widget.onNavigateRoute,
                     )
                   : null,
@@ -706,7 +728,25 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
               onToggleTheme: () =>
                   widget.preferences.toggleLightDark(brightness),
               onSignOut: widget.onSignOut,
-              body: _buildSectionBody(workspaceId, isDesktop),
+              body: isDesktop && selectedTask != null && _inspectorExpanded
+                  ? TaskDetailInspector(
+                      task: selectedTask,
+                      settings: widget.settings,
+                      tasksController: widget.tasksController,
+                      workspacesController: widget.workspacesController,
+                      planningController: widget.planningController,
+                      workspaceAllowsPublicSharing:
+                          activeWs?.allowPublicTaskSharing ?? true,
+                      expanded: true,
+                      onToggleExpand: () =>
+                          setState(() => _inspectorExpanded = false),
+                      onClose: () {
+                        setState(() => _inspectorExpanded = false);
+                        widget.tasksController.clearSelectedTask();
+                      },
+                      onOpenPublicRoute: widget.onNavigateRoute,
+                    )
+                  : _buildSectionBody(workspaceId, isDesktop),
             );
           },
         );

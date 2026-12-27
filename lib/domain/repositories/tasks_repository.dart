@@ -108,6 +108,7 @@ abstract interface class PlanningRepository {
   Future<GoalDetail> getGoal(String goalId);
   Future<GoalDetail> updateGoal(String goalId, UpdateGoalRequest request);
   Future<void> deleteGoal(String goalId);
+  Future<List<GoalLink>> listGoalLinks(String goalId);
   Future<GoalLink> addGoalLink({
     required String goalId,
     required GoalTargetType targetType,
@@ -131,6 +132,10 @@ abstract interface class PlanningRepository {
     required RoleTargetType targetType,
     required String targetId,
     required String userRoleId,
+  });
+  Future<void> removeRoleBinding({
+    required RoleTargetType targetType,
+    required String targetId,
   });
   Future<List<RolePlanningBucket>> getPlanningByRole({
     TaskHorizon? horizon,
@@ -402,6 +407,10 @@ class RemotePlanningRepository implements PlanningRepository {
   Future<void> deleteGoal(String goalId) => api.deleteGoal(goalId);
 
   @override
+  Future<List<GoalLink>> listGoalLinks(String goalId) =>
+      api.listGoalLinks(goalId);
+
+  @override
   Future<GoalLink> addGoalLink({
     required String goalId,
     required GoalTargetType targetType,
@@ -456,6 +465,16 @@ class RemotePlanningRepository implements PlanningRepository {
         targetType: targetType,
         targetId: targetId,
         userRoleId: userRoleId,
+      );
+
+  @override
+  Future<void> removeRoleBinding({
+    required RoleTargetType targetType,
+    required String targetId,
+  }) =>
+      api.removeRoleBinding(
+        targetType: targetType,
+        targetId: targetId,
       );
 
   @override

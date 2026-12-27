@@ -413,6 +413,8 @@ class _StubTasksRepo implements TasksRepository {
   TaskListQuery? lastQuery;
   ScheduleSpec? savedSchedule;
   UpdateTaskVisibilityRequest? lastVisibilityUpdate;
+  String? lastUpdatedTaskId;
+  UpdateTaskRequest? lastUpdateRequest;
   bool failPublicTask = false;
 
   @override
@@ -482,16 +484,48 @@ class _StubTasksRepo implements TasksRepository {
     String taskId,
     UpdateTaskRequest request,
   ) async {
+    lastUpdatedTaskId = taskId;
+    lastUpdateRequest = request;
     final int idx = tasks.indexWhere((TaskSummary t) => t.id == taskId);
     final TaskSummary existing = idx >= 0 ? tasks[idx] : _task(taskId);
-    final TaskSummary updated = _task(
-      taskId,
+    final String nextWs = request.workspaceId ?? existing.workspaceId;
+    final String? nextParent = !request.parentTaskId.isPresent
+        ? existing.parentTaskId
+        : request.parentTaskId.value;
+    final String? nextProject = !request.projectId.isPresent
+        ? existing.projectId
+        : request.projectId.value;
+    final TaskSummary updated = TaskSummary(
+      id: taskId,
+      workspaceId: nextWs,
+      projectId: nextProject,
+      parentTaskId: nextParent,
       title: request.title ?? existing.title,
+      ownerAppId: existing.ownerAppId,
+      createdViaAppId: existing.createdViaAppId,
+      actor: existing.actor,
+      taskKind: existing.taskKind,
       status: request.status ?? existing.status,
+      priority: request.priority ?? existing.priority,
+      isImportant: request.isImportant ?? existing.isImportant,
+      position: existing.position,
+      visibility: existing.visibility,
       revision: existing.revision + 1,
+      hasBody: existing.hasBody,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
     );
     if (idx >= 0) {
       tasks[idx] = updated;
+    }
+    if (nextParent != null) {
+      final List<TaskSummary> list = subtasks.putIfAbsent(
+        nextParent,
+        () => <TaskSummary>[],
+      );
+      if (!list.any((TaskSummary t) => t.id == updated.id)) {
+        list.add(updated);
+      }
     }
     return TaskDetail(summary: updated);
   }
@@ -730,6 +764,10 @@ class _StubPlanningRepo implements PlanningRepository {
   }
 
   @override
+  Future<List<GoalLink>> listGoalLinks(String goalId) async =>
+      const <GoalLink>[];
+
+  @override
   Future<GoalLink> addGoalLink({
     required String goalId,
     required GoalTargetType targetType,
@@ -795,6 +833,12 @@ class _StubPlanningRepo implements PlanningRepository {
         userRoleId: userRoleId,
         createdAt: '2026-12-27T00:00:00Z',
       );
+
+  @override
+  Future<void> removeRoleBinding({
+    required RoleTargetType targetType,
+    required String targetId,
+  }) async {}
 
   @override
   Future<List<RolePlanningBucket>> getPlanningByRole({
@@ -1378,7 +1422,8 @@ void main() {
       // Switch to Goals & Roles and verify Life Roles + Goals + Role creation.
       await tester.tap(find.byKey(AsodyaWorkspaceShell.navItemKey('goals')));
       await tester.pumpAndSettle();
-      expect(find.text('Sportsman'), findsNWidgets(2));
+      expect(find.text('Sportsman'), findsOneWidget);
+      expect(find.text('Role: Sportsman'), findsOneWidget);
       expect(find.text('Run 600 km in 2027'), findsOneWidget);
       expect(find.byKey(GoalsRolesView.addRoleButtonKey), findsOneWidget);
       expect(find.byKey(GoalsRolesView.addGoalButtonKey), findsOneWidget);
@@ -2834,6 +2879,134 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets(
+      'supports TaskDetailInspector expand/collapse, workspace/role/goal linking, and drag-to-nest subtask confirmation',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(1440, 960));
+        final _StubTasksRepo tasksRepo = _StubTasksRepo();
+        final TasksAppContainer container = _buildContainer(
+          authRepo: _StubAuthRepo(
+            session: const AuthSessionUser(
+              userUuidId: 'user-uuid-42',
+              email: 'wilson@asodya.com',
+              firstName: 'Wilson',
+            ),
+          ),
+          tasksRepo: tasksRepo,
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          TasksApp(
+            key: const ValueKey<String>('tasks_expand_link_drag'),
+            container: container,
+            initialVersionInfo: _testVersion,
+            isWebOverride: true,
+            initialRoute: '/workspace',
+            avatarImageProviderOverride: MemoryImage(_transparentPng),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) Open TaskDetailInspector on t-1 and expand to full workspace editor
+        // while keeping the normal collapsible sidebar visible.
+        await tester.tap(find.text('Write release checklist'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(TaskDetailInspector.inspectorKey), findsOneWidget);
+        expect(find.byKey(TaskDetailInspector.expandButtonKey), findsOneWidget);
+        expect(find.byKey(TaskDetailInspector.workspaceDropdownKey), findsOneWidget);
+        expect(find.byKey(TaskDetailInspector.roleDropdownKey), findsOneWidget);
+
+        await tester.tap(find.byKey(TaskDetailInspector.expandButtonKey));
+        await tester.pumpAndSettle();
+        // Expanded editor replaces the task list pane while sidebar nav stays live.
+        expect(find.byKey(TaskDetailInspector.inspectorKey), findsOneWidget);
+        expect(find.byKey(AsodyaWorkspaceShell.navItemKey('goals')), findsOneWidget);
+        expect(find.byKey(TasksHorizonListView.quickAddInputKey), findsNothing);
+
+        // Bind Life Role directly from TaskDetailInspector.
+        await tester.ensureVisible(
+          find.byKey(TaskDetailInspector.roleDropdownKey),
+        );
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(TaskDetailInspector.roleDropdownKey),
+            matching: find.byType(DropdownButtonFormField<String?>),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sportsman').last);
+        await tester.pumpAndSettle();
+        expect(
+          container.planningController
+              .directRoleBinding(RoleTargetType.task, 't-1')
+              ?.userRoleId,
+          'role-1',
+        );
+
+        // Link Goal directly from TaskDetailInspector.
+        await tester.ensureVisible(find.text('+ Run 600 km in 2027'));
+        await tester.tap(find.text('+ Run 600 km in 2027'));
+        await tester.pumpAndSettle();
+        expect(find.text('✓ Run 600 km in 2027'), findsOneWidget);
+
+        // Change Workspace and Save -> sends workspaceId in UpdateTaskRequest.
+        await tester.ensureVisible(
+          find.byKey(TaskDetailInspector.workspaceDropdownKey),
+        );
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(TaskDetailInspector.workspaceDropdownKey),
+            matching: find.byType(DropdownButtonFormField<String>),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Annotations').last);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(TaskDetailInspector.saveButtonKey));
+        await tester.tap(find.byKey(TaskDetailInspector.saveButtonKey));
+        await tester.pumpAndSettle();
+        expect(tasksRepo.lastUpdatedTaskId, 't-1');
+        expect(tasksRepo.lastUpdateRequest?.workspaceId, 'ws-annotations');
+
+        // Collapse expanded editor back to split pane, then close inspector.
+        await tester.tap(find.byKey(TaskDetailInspector.expandButtonKey));
+        await tester.pumpAndSettle();
+        expect(find.byKey(TasksHorizonListView.quickAddInputKey), findsOneWidget);
+
+        // Move t-1 back to ws-personal in stub so both tasks share ws-personal
+        // for drag-to-nest verification.
+        tasksRepo.tasks[0] = _task('t-1', title: 'Write release checklist');
+        await container.tasksController.loadSmartView(SmartView.all);
+        await tester.pumpAndSettle();
+
+        // 2) Drag t-2 handle onto t-1 -> opens confirmation dialog -> confirms subtask.
+        final Offset start = tester.getCenter(
+          find.byKey(const ValueKey<String>('tasks_drag_handle_t-2')),
+        );
+        final Offset end = tester.getCenter(
+          find.byKey(const ValueKey<String>('tasks_drop_target_t-1')),
+        );
+        final TestGesture gesture = await tester.startGesture(start);
+        await tester.pump(const Duration(milliseconds: 50));
+        await gesture.moveTo(end);
+        await tester.pump(const Duration(milliseconds: 50));
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey<String>('tasks_confirm_nest_subtask_dialog')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey<String>('tasks_confirm_nest_subtask_submit')),
+        );
+        await tester.pumpAndSettle();
+        expect(tasksRepo.lastUpdatedTaskId, 't-2');
+        expect(tasksRepo.lastUpdateRequest?.parentTaskId.value, 't-1');
+      },
+    );
 
     test('AS3.LOGO.ALLPLATFORMS.01 verifies native and web L1 launcher icon presence', () {
       for (final String density in const <String>[

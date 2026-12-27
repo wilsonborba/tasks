@@ -5,6 +5,7 @@ library;
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/api_envelope.dart';
 import '../../../../domain/models/planning_models.dart';
 import '../../../../domain/models/task_models.dart';
 import '../../../../domain/models/workspace_models.dart';
@@ -38,6 +39,102 @@ class GoalsRolesView extends StatefulWidget {
 }
 
 class _GoalsRolesViewState extends State<GoalsRolesView> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _preloadAllContainers());
+  }
+
+  Future<void> _preloadAllContainers() async {
+    for (final Workspace ws in widget.workspacesController.workspaces) {
+      await widget.workspacesController.ensureWorkspaceLoaded(ws.id);
+    }
+  }
+
+  String _workspaceName(String workspaceId) {
+    for (final Workspace w in widget.workspacesController.workspaces) {
+      if (w.id == workspaceId) return w.name;
+    }
+    return '';
+  }
+
+  String _resolveRoleTargetLabel(UserRoleBinding binding) {
+    switch (binding.targetType) {
+      case RoleTargetType.workspace:
+        final String name = _workspaceName(binding.targetId);
+        return 'Workspace: ${name.isEmpty ? binding.targetId : name}';
+      case RoleTargetType.project:
+        for (final Project p in widget.workspacesController.allProjects) {
+          if (p.id == binding.targetId) return 'Project: ${p.name}';
+        }
+        for (final Project p in widget.workspacesController.projects) {
+          if (p.id == binding.targetId) return 'Project: ${p.name}';
+        }
+        return 'Project: ${binding.targetId}';
+      case RoleTargetType.list:
+        for (final TaskList l in widget.workspacesController.allLists) {
+          if (l.id == binding.targetId) return 'List: ${l.name}';
+        }
+        for (final TaskList l in widget.workspacesController.lists) {
+          if (l.id == binding.targetId) return 'List: ${l.name}';
+        }
+        return 'List: ${binding.targetId}';
+      case RoleTargetType.task:
+        for (final TaskSummary t in widget.tasksController.tasks) {
+          if (t.id == binding.targetId) return 'Task: ${t.title}';
+        }
+        return 'Task: ${binding.targetId}';
+    }
+  }
+
+  String _resolveGoalLinkLabel(GoalLink link) {
+    switch (link.targetType) {
+      case GoalTargetType.project:
+        for (final Project p in widget.workspacesController.allProjects) {
+          if (p.id == link.targetId) return 'Project: ${p.name}';
+        }
+        for (final Project p in widget.workspacesController.projects) {
+          if (p.id == link.targetId) return 'Project: ${p.name}';
+        }
+        return 'Project: ${link.targetId}';
+      case GoalTargetType.list:
+        for (final TaskList l in widget.workspacesController.allLists) {
+          if (l.id == link.targetId) return 'List: ${l.name}';
+        }
+        for (final TaskList l in widget.workspacesController.lists) {
+          if (l.id == link.targetId) return 'List: ${l.name}';
+        }
+        return 'List: ${link.targetId}';
+      case GoalTargetType.task:
+        for (final TaskSummary t in widget.tasksController.tasks) {
+          if (t.id == link.targetId) return 'Task: ${t.title}';
+        }
+        return 'Task: ${link.targetId}';
+    }
+  }
+
+  List<(String, String)> _projectsWithLabels() {
+    final Map<String, Project> byId = <String, Project>{
+      for (final Project p in widget.workspacesController.projects) p.id: p,
+      for (final Project p in widget.workspacesController.allProjects) p.id: p,
+    };
+    return byId.values.map((Project p) {
+      final String ws = _workspaceName(p.workspaceId);
+      return (p.id, ws.isEmpty ? p.name : '$ws / ${p.name}');
+    }).toList(growable: false);
+  }
+
+  List<(String, String)> _listsWithLabels() {
+    final Map<String, TaskList> byId = <String, TaskList>{
+      for (final TaskList l in widget.workspacesController.lists) l.id: l,
+      for (final TaskList l in widget.workspacesController.allLists) l.id: l,
+    };
+    return byId.values.map((TaskList l) {
+      final String ws = _workspaceName(l.workspaceId);
+      return (l.id, ws.isEmpty ? l.name : '$ws / ${l.name}');
+    }).toList(growable: false);
+  }
+
   Future<void> _openCreateRoleDialog() async {
     String name = '';
     String desc = '';
@@ -93,6 +190,9 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
   }
 
   Future<void> _openBindRoleDialog(UserRole role) async {
+    await _preloadAllContainers();
+    if (!mounted) return;
+
     RoleTargetType targetType = RoleTargetType.workspace;
     String targetId = widget.workspaceId;
 
@@ -106,11 +206,8 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
                 for (final Workspace w in widget.workspacesController.workspaces)
                   (w.id, w.name),
               if (targetType == RoleTargetType.project)
-                for (final Project p in widget.workspacesController.projects)
-                  (p.id, p.name),
-              if (targetType == RoleTargetType.list)
-                for (final TaskList l in widget.workspacesController.lists)
-                  (l.id, l.name),
+                ..._projectsWithLabels(),
+              if (targetType == RoleTargetType.list) ..._listsWithLabels(),
               if (targetType == RoleTargetType.task)
                 for (final TaskSummary t in widget.tasksController.tasks)
                   (t.id, t.title),
@@ -122,13 +219,14 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
             return AlertDialog(
               title: Text('Bind "${role.name}" Role'),
               content: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
+                constraints: const BoxConstraints(maxWidth: 440),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     DropdownButtonFormField<RoleTargetType>(
                       initialValue: targetType,
-                      decoration: const InputDecoration(labelText: 'Target type'),
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Bind to'),
                       items: RoleTargetType.values
                           .map(
                             (RoleTargetType t) =>
@@ -149,13 +247,21 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
                       const Text('No items available for this target type.')
                     else
                       DropdownButtonFormField<String>(
+                        key: ValueKey<String>(
+                          'role_target_${targetType.value}_$targetId',
+                        ),
                         initialValue: targetId,
-                        decoration: const InputDecoration(labelText: 'Target'),
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Item'),
                         items: targetChoices
                             .map(
                               ((String, String) c) => DropdownMenuItem<String>(
                                 value: c.$1,
-                                child: Text(c.$2),
+                                child: Text(
+                                  c.$2,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             )
                             .toList(),
@@ -346,39 +452,40 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
     }
   }
 
-  Future<void> _linkTaskToGoalDialog(GoalSummary goal) async {
-    final List<TaskSummary> tasks = widget.tasksController.tasks;
-    if (tasks.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Create a task first before linking it to a goal.'),
-        ),
-      );
-      return;
+  Future<void> _assignGoalRoleDialog(GoalSummary goal) async {
+    final List<UserRole> roles = widget.planningController.roles;
+    String? selectedRoleId = goal.userRoleId;
+    if (selectedRoleId != null &&
+        !roles.any((UserRole r) => r.id == selectedRoleId)) {
+      selectedRoleId = null;
     }
-    String selectedTaskId = tasks.first.id;
+
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext innerCtx, StateSetter setDialogState) =>
             AlertDialog(
-          title: Text('Link Task to "${goal.title}"'),
-          content: DropdownButtonFormField<String>(
-            initialValue: selectedTaskId,
-            decoration: const InputDecoration(labelText: 'Select task'),
-            items: tasks
-                .map(
-                  (TaskSummary t) => DropdownMenuItem<String>(
-                    value: t.id,
-                    child: Text(t.title),
+          title: Text('Life Role for "${goal.title}"'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: DropdownButtonFormField<String?>(
+              initialValue: selectedRoleId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Life Role'),
+              items: <DropdownMenuItem<String?>>[
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('Whole-life goal (no role)'),
+                ),
+                for (final UserRole r in roles)
+                  DropdownMenuItem<String?>(
+                    value: r.id,
+                    child: Text(r.name),
                   ),
-                )
-                .toList(),
-            onChanged: (String? next) {
-              if (next != null) {
-                setDialogState(() => selectedTaskId = next);
-              }
-            },
+              ],
+              onChanged: (String? next) =>
+                  setDialogState(() => selectedRoleId = next),
+            ),
           ),
           actions: <Widget>[
             AsodyaButton(
@@ -388,7 +495,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
               onPressed: () => Navigator.of(ctx).pop(false),
             ),
             AsodyaButton(
-              label: 'Link Task',
+              label: 'Save Role',
               size: AsodyaButtonSize.small,
               onPressed: () => Navigator.of(ctx).pop(true),
             ),
@@ -397,10 +504,121 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
       ),
     );
     if (ok == true) {
+      await widget.planningController.updateGoal(
+        goal.id,
+        UpdateGoalRequest(
+          userRoleId: selectedRoleId == null
+              ? const PatchValue<String>.clear()
+              : PatchValue<String>.value(selectedRoleId!),
+        ),
+      );
+    }
+  }
+
+  Future<void> _linkItemToGoalDialog(GoalSummary goal) async {
+    await _preloadAllContainers();
+    if (!mounted) return;
+
+    GoalTargetType targetType = GoalTargetType.task;
+    String selectedTargetId = '';
+
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => StatefulBuilder(
+        builder: (BuildContext innerCtx, StateSetter setDialogState) {
+          final List<(String, String)> choices = <(String, String)>[
+            if (targetType == GoalTargetType.task)
+              for (final TaskSummary t in widget.tasksController.tasks)
+                (t.id, t.title),
+            if (targetType == GoalTargetType.list) ..._listsWithLabels(),
+            if (targetType == GoalTargetType.project) ..._projectsWithLabels(),
+          ];
+          if (choices.isNotEmpty &&
+              !choices.any(((String, String) c) => c.$1 == selectedTargetId)) {
+            selectedTargetId = choices.first.$1;
+          }
+          return AlertDialog(
+            title: Text('Link Item to "${goal.title}"'),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  DropdownButtonFormField<GoalTargetType>(
+                    initialValue: targetType,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Link type'),
+                    items: GoalTargetType.values
+                        .map(
+                          (GoalTargetType t) =>
+                              DropdownMenuItem<GoalTargetType>(
+                            value: t,
+                            child: Text(t.value),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (GoalTargetType? next) {
+                      if (next != null) {
+                        setDialogState(() => targetType = next);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: AsodyaSpacing.md),
+                  if (choices.isEmpty)
+                    const Text('No items available for this type.')
+                  else
+                    DropdownButtonFormField<String>(
+                      key: ValueKey<String>(
+                        'goal_link_${targetType.value}_$selectedTargetId',
+                      ),
+                      initialValue: selectedTargetId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Select item'),
+                      items: choices
+                          .map(
+                            ((String, String) c) => DropdownMenuItem<String>(
+                              value: c.$1,
+                              child: Text(
+                                c.$2,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (String? next) {
+                        if (next != null) {
+                          setDialogState(() => selectedTargetId = next);
+                        }
+                      },
+                    ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              AsodyaButton(
+                label: 'Cancel',
+                size: AsodyaButtonSize.small,
+                variant: AsodyaButtonVariant.secondary,
+                onPressed: () => Navigator.of(ctx).pop(false),
+              ),
+              AsodyaButton(
+                label: 'Link Item',
+                size: AsodyaButtonSize.small,
+                onPressed: choices.isEmpty
+                    ? null
+                    : () => Navigator.of(ctx).pop(true),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (ok == true && selectedTargetId.isNotEmpty) {
       await widget.planningController.linkGoalTarget(
         goalId: goal.id,
-        targetType: GoalTargetType.task,
-        targetId: selectedTaskId,
+        targetType: targetType,
+        targetId: selectedTargetId,
       );
     }
   }
@@ -411,7 +629,11 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return ListenableBuilder(
-      listenable: widget.planningController,
+      listenable: Listenable.merge(<Listenable>[
+        widget.planningController,
+        widget.workspacesController,
+        widget.tasksController,
+      ]),
       builder: (BuildContext context, Widget? _) {
         final PlanningController ctrl = widget.planningController;
 
@@ -496,7 +718,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
       children: <Widget>[
         AsodyaWorkspaceHeader(
           title: 'Life Roles',
-          subtitle: 'Private roles inherit from Workspace down to Tasks.',
+          subtitle: 'Bind roles to Workspaces, Projects, Lists, or Tasks.',
           countLabel: '${roles.length}',
           countTone: AsodyaBadgeTone.info,
           bottomSpacing: AsodyaSpacing.md,
@@ -537,9 +759,9 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
     PlanningController ctrl,
     UserRole role,
   ) {
-    final int bindingsCount = ctrl.bindings
+    final List<UserRoleBinding> roleBindings = ctrl.bindings
         .where((UserRoleBinding b) => b.userRoleId == role.id)
-        .length;
+        .toList(growable: false);
     RolePlanningBucket? bucket;
     for (final RolePlanningBucket b in ctrl.roleBuckets) {
       if (b.userRole?.id == role.id) {
@@ -596,7 +818,8 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
             runSpacing: AsodyaSpacing.xs,
             children: <Widget>[
               AsodyaBadge(
-                label: '$bindingsCount binding${bindingsCount == 1 ? '' : 's'}',
+                label:
+                    '${roleBindings.length} binding${roleBindings.length == 1 ? '' : 's'}',
                 tone: AsodyaBadgeTone.info,
               ),
               if (bucket != null) ...<Widget>[
@@ -611,6 +834,24 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
               ],
             ],
           ),
+          if (roleBindings.isNotEmpty) ...<Widget>[
+            const SizedBox(height: AsodyaSpacing.sm),
+            Wrap(
+              spacing: AsodyaSpacing.xs,
+              runSpacing: AsodyaSpacing.xs,
+              children: <Widget>[
+                for (final UserRoleBinding b in roleBindings)
+                  AsodyaBadge(
+                    label: '${_resolveRoleTargetLabel(b)} ×',
+                    tone: AsodyaBadgeTone.neutral,
+                    onTap: () => ctrl.unbindRole(
+                      targetType: b.targetType,
+                      targetId: b.targetId,
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -661,7 +902,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
             state: AsodyaVisualState.analytics,
             title: 'No Goals created yet',
             body:
-                'Add a goal for this semester or year and link execution tasks to roll up progress.',
+                'Add a goal for this semester or year and link execution tasks, lists, or projects to roll up progress.',
             primaryActionLabel: 'Create First Goal',
             onPrimaryAction: _openCreateGoalDialog,
           )
@@ -697,6 +938,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
     final String progressLabel = goal.targetValue != null
         ? '${goal.currentValue ?? 0} / ${goal.targetValue} ${goal.unit ?? ''}'.trim()
         : '${goal.progress.linkedTasksCompleted} / ${goal.progress.linkedTasksTotal} linked tasks';
+    final List<GoalLink> links = ctrl.linksForGoal(goal.id);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AsodyaSpacing.lg),
@@ -715,10 +957,10 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
                 ),
               ),
               AsodyaButton(
-                label: 'Link Task',
+                label: 'Link Item',
                 size: AsodyaButtonSize.small,
                 variant: AsodyaButtonVariant.secondary,
-                onPressed: () => _linkTaskToGoalDialog(goal),
+                onPressed: () => _linkItemToGoalDialog(goal),
               ),
               const SizedBox(width: AsodyaSpacing.xs),
               IconButton(
@@ -743,11 +985,13 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
                   label: goal.horizonKey ?? taskHorizonLabel(goal.horizon!),
                   tone: AsodyaBadgeTone.info,
                 ),
-              if (roleName != null)
-                AsodyaBadge(
-                  label: roleName,
-                  tone: AsodyaBadgeTone.success,
-                ),
+              AsodyaBadge(
+                label: roleName != null ? 'Role: $roleName' : '+ Assign Role',
+                tone: roleName != null
+                    ? AsodyaBadgeTone.success
+                    : AsodyaBadgeTone.neutral,
+                onTap: () => _assignGoalRoleDialog(goal),
+              ),
               AsodyaBadge(
                 label: '${goal.progress.progressPercent.round()}%',
                 tone: ratio >= 1.0
@@ -756,6 +1000,25 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
               ),
             ],
           ),
+          if (links.isNotEmpty) ...<Widget>[
+            const SizedBox(height: AsodyaSpacing.sm),
+            Wrap(
+              spacing: AsodyaSpacing.xs,
+              runSpacing: AsodyaSpacing.xs,
+              children: <Widget>[
+                for (final GoalLink link in links)
+                  AsodyaBadge(
+                    label: '${_resolveGoalLinkLabel(link)} ×',
+                    tone: AsodyaBadgeTone.neutral,
+                    onTap: () => ctrl.unlinkGoalTarget(
+                      goalId: goal.id,
+                      targetType: link.targetType,
+                      targetId: link.targetId,
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: AsodyaSpacing.md),
           ClipRRect(
             borderRadius: AsodyaRadius.tagBorder,

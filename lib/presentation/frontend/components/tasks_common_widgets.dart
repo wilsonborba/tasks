@@ -179,6 +179,7 @@ class TaskSummaryCard extends StatelessWidget {
     this.onToggleSubtasks,
     this.subtasksExpanded = false,
     this.compact = false,
+    this.dragHandle,
   });
 
   final TaskSummary task;
@@ -190,6 +191,7 @@ class TaskSummaryCard extends StatelessWidget {
   final VoidCallback? onToggleSubtasks;
   final bool subtasksExpanded;
   final bool compact;
+  final Widget? dragHandle;
 
   @override
   Widget build(BuildContext context) {
@@ -201,6 +203,10 @@ class TaskSummaryCard extends StatelessWidget {
     final Widget trailingActions = Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        if (dragHandle != null) ...<Widget>[
+          dragHandle!,
+          const SizedBox(width: AsodyaSpacing.xs),
+        ],
         SizedBox(
           width: 24,
           height: 24,

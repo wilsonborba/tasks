@@ -16,8 +16,6 @@ on:
           - macos-14
           - macos-15
         default: macos-15-intel
-  release:
-    types: [published]
 
 permissions:
   contents: write
@@ -56,7 +54,7 @@ jobs:
         run: flutter pub get --enforce-lockfile
 
       - name: Build macOS release bundle
-        run: flutter build macos --release
+        run: flutter build macos --release --dart-define=DEVELOPMENT_MODE=false --dart-define=ASODYA_DEVELOPMENT=false
 
       - name: Package macOS DMG
         shell: bash
@@ -68,12 +66,13 @@ jobs:
           fi
           test -d "$APP_PATH"
           lipo "$APP_PATH/Contents/MacOS/Tasks" -verify_arch x86_64 arm64
-          codesign --force --deep --sign - "$APP_PATH"
+          python3 scripts/ensure_macos_monterey_compat.py "$APP_PATH" --max-minos 12.0
+          codesign --force --deep --sign - --entitlements macos/Runner/Release.entitlements "$APP_PATH"
           mkdir -p dist
           bash scripts/package_macos_dmg.sh "$APP_PATH" dist/tasks-macos-universal.dmg
 
       - name: Build unsigned iOS release bundle
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --dart-define=DEVELOPMENT_MODE=false --dart-define=ASODYA_DEVELOPMENT=false
 
       - name: Package unsigned iOS IPA
         shell: bash
@@ -111,10 +110,10 @@ jobs:
           retention-days: 14
 
       - name: Upload binaries to GitHub Release
-        if: github.event_name == 'release' || github.event.inputs.release_tag != ''
+        if: github.event.inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.inputs.release_tag || github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail

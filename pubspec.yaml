@@ -2,7 +2,7 @@ name: tasks
 description: "Multi-platform task, goal, and workspace manager."
 publish_to: 'none'
 
-version: 1.5.2+10
+version: 1.5.3+11
 
 environment:
   sdk: ^3.11.1
