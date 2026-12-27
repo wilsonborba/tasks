@@ -4,6 +4,7 @@ library;
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/i18n/tasks_strings.dart';
 import '../../../../core/settings.dart';
 import '../../../../core/version_info.dart';
 import '../../../../domain/models/auth_models.dart';
@@ -37,6 +38,9 @@ class TasksWorkspaceView extends StatefulWidget {
     required this.onNavigateRoute,
     required this.onSignOut,
     this.avatarImageProviderOverride,
+    this.initialTaskId,
+    this.initialDraftId,
+    this.initialSectionId,
   });
 
   static const Key workspaceSwitcherKey =
@@ -57,20 +61,59 @@ class TasksWorkspaceView extends StatefulWidget {
   final ValueChanged<String> onNavigateRoute;
   final VoidCallback onSignOut;
   final ImageProvider? avatarImageProviderOverride;
+  final String? initialTaskId;
+  final String? initialDraftId;
+  final String? initialSectionId;
 
   @override
   State<TasksWorkspaceView> createState() => _TasksWorkspaceViewState();
 }
 
 class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
-  String _activeSectionId = 'today';
+  late String _activeSectionId;
   String _searchQuery = '';
+  String? _openedDeepLinkTaskSheetId;
   final TextEditingController _searchController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
+    if (widget.initialDraftId != null &&
+        widget.initialDraftId!.trim().isNotEmpty) {
+      _activeSectionId = 'drafts';
+    } else if (widget.initialSectionId != null &&
+        widget.initialSectionId!.trim().isNotEmpty) {
+      _activeSectionId = widget.initialSectionId!.trim();
+    } else {
+      _activeSectionId = 'today';
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrapWorkspace());
+  }
+
+  @override
+  void didUpdateWidget(covariant TasksWorkspaceView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final String? nextDraftId = widget.initialDraftId?.trim();
+    final String? nextTaskId = widget.initialTaskId?.trim();
+    if (nextDraftId != null &&
+        nextDraftId.isNotEmpty &&
+        nextDraftId != oldWidget.initialDraftId?.trim()) {
+      setState(() => _activeSectionId = 'drafts');
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _openDeepLinkedDraft(nextDraftId),
+      );
+    } else if (widget.initialSectionId != oldWidget.initialSectionId &&
+        widget.initialSectionId != null &&
+        widget.initialSectionId!.trim().isNotEmpty) {
+      setState(() => _activeSectionId = widget.initialSectionId!.trim());
+    }
+    if (nextTaskId != null &&
+        nextTaskId.isNotEmpty &&
+        nextTaskId != oldWidget.initialTaskId?.trim()) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _openDeepLinkedTask(nextTaskId),
+      );
+    }
   }
 
   @override
@@ -81,10 +124,21 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
 
   Future<void> _bootstrapWorkspace() async {
     await widget.workspacesController.loadWorkspaces();
-    final String? wsId = widget.workspacesController.activeWorkspaceId;
     if (!mounted) {
       return;
     }
+
+    final String? deepTaskId = widget.initialTaskId?.trim();
+    final String? deepDraftId = widget.initialDraftId?.trim();
+
+    if (deepTaskId != null && deepTaskId.isNotEmpty) {
+      await _openDeepLinkedTask(deepTaskId);
+      if (!mounted) {
+        return;
+      }
+    }
+
+    final String? wsId = widget.workspacesController.activeWorkspaceId;
     await Future.wait<void>(<Future<void>>[
       widget.tasksController.loadSmartView(
         SmartView.myDay,
@@ -94,6 +148,48 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
       widget.planningController.loadAll(workspaceId: wsId),
       widget.draftsController.loadDrafts(),
     ]);
+
+    if (mounted && deepDraftId != null && deepDraftId.isNotEmpty) {
+      await _openDeepLinkedDraft(deepDraftId);
+    }
+  }
+
+  Future<void> _openDeepLinkedTask(String taskId) async {
+    try {
+      final TaskDetail detail = await widget.tasksController.selectTask(taskId);
+      if (!mounted) {
+        return;
+      }
+      final String targetWsId = detail.summary.workspaceId;
+      if (targetWsId.isNotEmpty &&
+          widget.workspacesController.activeWorkspaceId != targetWsId &&
+          widget.workspacesController.workspaces
+              .any((Workspace ws) => ws.id == targetWsId)) {
+        await widget.workspacesController.selectWorkspace(targetWsId);
+        if (!mounted) {
+          return;
+        }
+      }
+      final bool isDesktop =
+          AsodyaSpacing.isDesktop(MediaQuery.sizeOf(context).width);
+      if (!isDesktop && _openedDeepLinkTaskSheetId != detail.id) {
+        _openedDeepLinkTaskSheetId = detail.id;
+        await _showTaskInspectorSheet(detail);
+      }
+    } catch (_) {
+      // Missing or unauthorized task deep links fall back cleanly to the workspace.
+    }
+  }
+
+  Future<void> _openDeepLinkedDraft(String draftId) async {
+    if (_activeSectionId != 'drafts' && mounted) {
+      setState(() => _activeSectionId = 'drafts');
+    }
+    try {
+      await widget.draftsController.openDraft(draftId);
+    } catch (_) {
+      // Missing draft falls back cleanly to the Drafts inbox.
+    }
   }
 
   Future<void> _switchWorkspace(String workspaceId) async {
@@ -227,6 +323,44 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
     }
   }
 
+  Future<void> _showTaskInspectorSheet(TaskDetail detail) async {
+    final Workspace? ws = widget.workspacesController.activeWorkspace;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AsodyaThemeExtension.of(context).colors.surfaceL1,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AsodyaRadius.modal),
+        ),
+      ),
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+            ),
+            child: SizedBox(
+              height: MediaQuery.sizeOf(sheetContext).height * 0.85,
+              child: TaskDetailInspector(
+                task: detail,
+                settings: widget.settings,
+                tasksController: widget.tasksController,
+                workspaceAllowsPublicSharing:
+                    ws?.allowPublicTaskSharing ?? true,
+                onClose: () {
+                  widget.tasksController.clearSelectedTask();
+                  Navigator.of(sheetContext).maybePop();
+                },
+                onOpenPublicRoute: widget.onNavigateRoute,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _inspectTask(TaskSummary task, bool isDesktop) async {
     try {
       final TaskDetail detail = await widget.tasksController.selectTask(task.id);
@@ -234,41 +368,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
         return;
       }
       if (!isDesktop) {
-        final Workspace? ws = widget.workspacesController.activeWorkspace;
-        await showModalBottomSheet<void>(
-          context: context,
-          isScrollControlled: true,
-          backgroundColor: AsodyaThemeExtension.of(context).colors.surfaceL1,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(
-              top: Radius.circular(AsodyaRadius.modal),
-            ),
-          ),
-          builder: (BuildContext sheetContext) {
-            return SafeArea(
-              child: Padding(
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-                ),
-                child: SizedBox(
-                  height: MediaQuery.sizeOf(sheetContext).height * 0.85,
-                  child: TaskDetailInspector(
-                    task: detail,
-                    settings: widget.settings,
-                    tasksController: widget.tasksController,
-                    workspaceAllowsPublicSharing:
-                        ws?.allowPublicTaskSharing ?? true,
-                    onClose: () {
-                      widget.tasksController.clearSelectedTask();
-                      Navigator.of(sheetContext).maybePop();
-                    },
-                    onOpenPublicRoute: widget.onNavigateRoute,
-                  ),
-                ),
-              ),
-            );
-          },
-        );
+        await _showTaskInspectorSheet(detail);
       }
     } catch (_) {
       // Error surfaced on tasksController.
@@ -296,20 +396,20 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
     }
   }
 
-  String _sectionTitle() {
+  String _sectionTitle(TasksStrings copy) {
     switch (_activeSectionId) {
       case 'week':
-        return 'This Week';
+        return copy.headerWeek;
       case 'horizons':
-        return 'Month and Horizons';
+        return copy.headerHorizons;
       case 'board':
-        return 'Projects and Board';
+        return copy.headerBoard;
       case 'goals':
-        return 'Roles and Goals';
+        return copy.headerGoals;
       case 'drafts':
-        return 'AI Drafts Inbox';
+        return copy.headerDrafts;
       default:
-        return 'Today and Horizons';
+        return copy.headerToday;
     }
   }
 
@@ -319,12 +419,15 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
 
     return ListenableBuilder(
       listenable: Listenable.merge(<Listenable>[
+        widget.preferences,
         widget.workspacesController,
         widget.tasksController,
         widget.planningController,
         widget.draftsController,
       ]),
       builder: (BuildContext context, Widget? _) {
+        final String languageCode = widget.preferences.preferences.localeCode;
+        final TasksStrings copy = TasksStrings.forCode(languageCode);
         final Workspace? activeWs = widget.workspacesController.activeWorkspace;
         final String workspaceId = activeWs?.id ?? 'personal';
         final int pendingDrafts = widget.draftsController.pendingDrafts.length;
@@ -338,55 +441,55 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
             <AsodyaSidebarSection>[
               AsodyaSidebarSection(
                 id: 'planning',
-                title: 'Planning',
+                title: copy.sectionPlanning,
                 items: <AsodyaWorkspaceNavItem>[
                   AsodyaWorkspaceNavItem(
                     id: 'today',
-                    label: 'Today',
+                    label: copy.navToday,
                     icon: AsodyaIcons.calendar,
                     badgeLabel: openTaskCount > 0 ? '$openTaskCount' : null,
                     showInMobileBottomBar: true,
                   ),
-                  const AsodyaWorkspaceNavItem(
+                  AsodyaWorkspaceNavItem(
                     id: 'week',
-                    label: 'Week',
+                    label: copy.navWeek,
                     icon: AsodyaIcons.clock,
                     showInMobileBottomBar: false,
                   ),
-                  const AsodyaWorkspaceNavItem(
+                  AsodyaWorkspaceNavItem(
                     id: 'horizons',
-                    label: 'Month & Horizons',
+                    label: copy.navMonthHorizons,
                     icon: AsodyaIcons.filter,
                     showInMobileBottomBar: false,
                   ),
                   AsodyaWorkspaceNavItem(
                     id: 'drafts',
-                    label: 'Inbox / Drafts',
+                    label: copy.navDrafts,
                     icon: AsodyaIcons.spark,
                     badgeLabel: pendingDrafts > 0 ? '$pendingDrafts' : null,
                     showInMobileBottomBar: true,
                   ),
                 ],
               ),
-              const AsodyaSidebarSection(
+              AsodyaSidebarSection(
                 id: 'workspaces',
-                title: 'Workspaces & Projects',
+                title: copy.sectionWorkspaces,
                 items: <AsodyaWorkspaceNavItem>[
                   AsodyaWorkspaceNavItem(
                     id: 'board',
-                    label: 'Board & Lists',
+                    label: copy.navBoard,
                     icon: AsodyaIcons.kanban,
                     showInMobileBottomBar: true,
                   ),
                 ],
               ),
-              const AsodyaSidebarSection(
+              AsodyaSidebarSection(
                 id: 'roles_goals',
-                title: 'Roles & Goals',
+                title: copy.sectionRolesGoals,
                 items: <AsodyaWorkspaceNavItem>[
                   AsodyaWorkspaceNavItem(
                     id: 'goals',
-                    label: 'Goals & Roles',
+                    label: copy.navGoals,
                     icon: AsodyaIcons.target,
                     showInMobileBottomBar: true,
                   ),
@@ -405,13 +508,15 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
             widget.tasksController.isLoading;
         final String? syncError = widget.tasksController.errorMessage;
         final AsodyaSidebarStatusCard statusCard = AsodyaSidebarStatusCard(
-          title: activeWs?.name ?? 'Personal',
+          title: activeWs?.name ?? copy.personalLabel,
           subtitle:
               syncError != null
-                  ? 'Sync attention needed'
+                  ? copy.syncAttentionLabel
                   : (syncBusy
-                      ? 'Syncing tasks...'
-                      : '${widget.tasksController.tasks.length} task(s) synced'),
+                      ? copy.syncingTasksLabel
+                      : copy.syncedTasksCount(
+                        widget.tasksController.tasks.length,
+                      )),
           tone:
               syncError != null
                   ? AsodyaSemanticTone.warning
@@ -434,10 +539,14 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
               proportionalSidebar: true,
               useEndDrawer: true,
               showThemeToggle: true,
+              activeLanguageCode: languageCode,
+              languageOptions: AsodyaLanguageOption.defaults,
+              onSelectLanguage: (String code) =>
+                  widget.preferences.setLocale(Locale(code)),
               sidebarSections: sidebarSections,
               sidebarStatusCard: statusCard,
               activeItemId: _activeSectionId,
-              title: _sectionTitle(),
+              title: _sectionTitle(copy),
               version: widget.versionInfo.version,
               deployedAt: widget.versionInfo.deployedAt,
               user: profile,
@@ -445,11 +554,11 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
               apiBaseUrl: widget.settings.apiBaseUrl,
               avatarUrlOverride: avatarOverride,
               avatarImageProviderOverride: widget.avatarImageProviderOverride,
-              sidebarHeaderExtra: _buildWorkspaceSwitcher(context),
+              sidebarHeaderExtra: _buildWorkspaceSwitcher(context, copy),
               searchController: _searchController,
               searchHint: isDesktop
-                  ? 'Search tasks, goals, or drafts...'
-                  : 'Search tasks...',
+                  ? copy.searchDesktopHint
+                  : copy.searchMobileHint,
               searchShortcutBadge: isDesktop ? 'Ctrl + K' : null,
               onSearchChanged: (String value) =>
                   setState(() => _searchQuery = value),
@@ -459,7 +568,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
               }),
               primaryAction: AsodyaButton(
                 key: const ValueKey<String>('tasks_topbar_new_task_button'),
-                label: 'New Task',
+                label: copy.newTaskLabel,
                 size: AsodyaButtonSize.small,
                 variant: AsodyaButtonVariant.primary,
                 leading: const AsodyaIcon(AsodyaIcons.add, size: 14),
@@ -492,7 +601,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
     );
   }
 
-  Widget _buildWorkspaceSwitcher(BuildContext context) {
+  Widget _buildWorkspaceSwitcher(BuildContext context, TasksStrings copy) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
     final List<Workspace> workspaces = widget.workspacesController.workspaces;
     final String? activeId = widget.workspacesController.activeWorkspaceId;
@@ -505,7 +614,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
           children: <Widget>[
             Expanded(
               child: Text(
-                'Workspace',
+                copy.workspaceLabel,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: tokens.inkMuted,
                       fontWeight: FontWeight.w600,
@@ -526,7 +635,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
           ],
         ),
         if (workspaces.isEmpty)
-          const AsodyaBadge(label: 'Personal', tone: AsodyaBadgeTone.neutral)
+          AsodyaBadge(label: copy.personalLabel, tone: AsodyaBadgeTone.neutral)
         else
           DropdownButtonFormField<String>(
             key: TasksWorkspaceView.workspaceSwitcherKey,
@@ -600,6 +709,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
           workspaceId: workspaceId,
           draftsController: widget.draftsController,
           searchQuery: _searchQuery,
+          initialDraftId: widget.initialDraftId,
           onDraftApplied: () => widget.tasksController.loadSmartView(
             widget.tasksController.activeSmartView,
             workspaceId: workspaceId,

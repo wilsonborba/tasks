@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/i18n/tasks_strings.dart';
 import 'tasks_landing_visuals.dart';
 
 /// Calm editorial portfolio landing page for `tasks.asodya.com/` (`AS3.LAWS.v1`).
@@ -23,6 +24,7 @@ class TasksHomeView extends StatelessWidget {
     required this.isSignedIn,
     required this.onPrimaryCta,
     required this.onNavigateRoute,
+    this.strings,
   });
 
   static const Key heroSectionKey = ValueKey<String>('tasks_home_hero_section');
@@ -56,10 +58,12 @@ class TasksHomeView extends StatelessWidget {
   final bool isSignedIn;
   final VoidCallback onPrimaryCta;
   final ValueChanged<String> onNavigateRoute;
+  final TasksStrings? strings;
 
   @override
   Widget build(BuildContext context) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
+    final TasksStrings copy = strings ?? TasksStrings.forCode('en');
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
@@ -77,6 +81,7 @@ class TasksHomeView extends StatelessWidget {
               key: TasksHomeView.heroSectionKey,
               child: _TasksKineticHero(
                 tokens: tokens,
+                copy: copy,
                 viewportWidth: viewportWidth,
                 isPhone: isPhone,
                 isSignedIn: isSignedIn,
@@ -95,10 +100,9 @@ class TasksHomeView extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                const TasksEditorialSectionHeader(
-                  title: 'Install anywhere',
-                  lead:
-                      'Native builds for desktop and mobile with hardware-backed storage.',
+                TasksEditorialSectionHeader(
+                  title: copy.installAnywhereTitle,
+                  lead: copy.installAnywhereLead,
                 ),
                 const SizedBox(height: 24),
                 TasksInstallStrip(onNavigateRoute: onNavigateRoute),
@@ -111,7 +115,7 @@ class TasksHomeView extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                const TasksEditorialSectionHeader(title: 'Two ways to work'),
+                TasksEditorialSectionHeader(title: copy.twoWaysToWorkTitle),
                 const SizedBox(height: 24),
                 TasksEditorialCardRow(
                   minRowWidth: 600,
@@ -120,18 +124,16 @@ class TasksHomeView extends StatelessWidget {
                       key: TasksHomeView.modeTodoCardKey,
                       iconId: AsodyaCyber3dIconId.note,
                       iconSize: 48,
-                      title: 'Daily To-Do',
-                      body:
-                          'Capture tasks in seconds with Today, Week, and smart horizon views.',
+                      title: copy.modeTodoTitle,
+                      body: copy.modeTodoBody,
                       onTap: () => onNavigateRoute('/overview/features'),
                     ),
                     TasksEditorialCard(
                       key: TasksHomeView.modeProjectsCardKey,
                       iconId: AsodyaCyber3dIconId.folder,
                       iconSize: 48,
-                      title: 'Structured Projects',
-                      body:
-                          'Promote any task into Projects, Kanban boards, subtasks, and team workspaces.',
+                      title: copy.modeProjectsTitle,
+                      body: copy.modeProjectsBody,
                       onTap: () => onNavigateRoute('/overview/features'),
                     ),
                   ],
@@ -146,8 +148,8 @@ class TasksHomeView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 TasksEditorialSectionHeader(
-                  title: 'Built for real routines',
-                  actionLabel: 'Explore overview',
+                  title: copy.builtForRoutinesTitle,
+                  actionLabel: copy.exploreOverviewLink,
                   actionKey: TasksHomeView.overviewLinkKey,
                   onAction: () => onNavigateRoute('/overview'),
                 ),
@@ -159,27 +161,24 @@ class TasksHomeView extends StatelessWidget {
                       key: TasksHomeView.featureSchedulesCardKey,
                       iconId: AsodyaCyber3dIconId.chart,
                       iconSize: 44,
-                      title: 'Flexible Schedules',
-                      body:
-                          'Repeat on fixed intervals, custom day loops, or irregular dates.',
+                      title: copy.featureSchedulesTitle,
+                      body: copy.featureSchedulesBody,
                       onTap: () => onNavigateRoute('/overview/workflow'),
                     ),
                     TasksEditorialCard(
                       key: TasksHomeView.featureRolesCardKey,
                       iconId: AsodyaCyber3dIconId.shield,
                       iconSize: 44,
-                      title: 'Life Roles and Goals',
-                      body:
-                          'Separate Worker, Personal, and Sportsman focus from workspace permissions.',
+                      title: copy.featureRolesTitle,
+                      body: copy.featureRolesBody,
                       onTap: () => onNavigateRoute('/overview/features'),
                     ),
                     TasksEditorialCard(
                       key: TasksHomeView.featureAiShareCardKey,
                       iconId: AsodyaCyber3dIconId.lock,
                       iconSize: 44,
-                      title: 'AI Drafts and Public Share',
-                      body:
-                          'Review drafts from Annotations and share minimal read-only task links.',
+                      title: copy.featureAiShareTitle,
+                      body: copy.featureAiShareBody,
                       onTap: () => onNavigateRoute('/overview/api'),
                     ),
                   ],
@@ -198,6 +197,7 @@ class TasksHomeView extends StatelessWidget {
 class _TasksKineticHero extends StatefulWidget {
   const _TasksKineticHero({
     required this.tokens,
+    required this.copy,
     required this.viewportWidth,
     required this.isPhone,
     required this.isSignedIn,
@@ -205,6 +205,7 @@ class _TasksKineticHero extends StatefulWidget {
   });
 
   final AsodyaColorTokens tokens;
+  final TasksStrings copy;
   final double viewportWidth;
   final bool isPhone;
   final bool isSignedIn;
@@ -215,11 +216,7 @@ class _TasksKineticHero extends StatefulWidget {
 }
 
 class _TasksKineticHeroState extends State<_TasksKineticHero> {
-  static const List<String> _stages = <String>[
-    'Capture',
-    'Schedule',
-    'Complete',
-  ];
+  static const int _stageCount = 3;
 
   Timer? _cycleTimer;
   int _activeStage = 0;
@@ -233,7 +230,7 @@ class _TasksKineticHeroState extends State<_TasksKineticHero> {
       _cycleTimer?.cancel();
       _cycleTimer = null;
       _reducedMotion = true;
-      _activeStage = _stages.length - 1;
+      _activeStage = _stageCount - 1;
     } else if (_reducedMotion || _cycleTimer == null) {
       _reducedMotion = false;
       _startTimer();
@@ -249,7 +246,7 @@ class _TasksKineticHeroState extends State<_TasksKineticHero> {
           return;
         }
         setState(() {
-          _activeStage = (_activeStage + 1) % _stages.length;
+          _activeStage = (_activeStage + 1) % _stageCount;
         });
       },
     );
@@ -292,9 +289,9 @@ class _TasksKineticHeroState extends State<_TasksKineticHero> {
           constraints: const BoxConstraints(maxWidth: 680),
           child: Semantics(
             header: true,
-            label: 'Turn intent into motion.',
+            label: widget.copy.heroHeadlineSemantic,
             child: Text(
-              'Turn intent\ninto motion.',
+              widget.copy.heroHeadlineDisplay,
               key: TasksHomeView.heroHeadlineKey,
               style: headlineStyle,
             ),
@@ -306,8 +303,7 @@ class _TasksKineticHeroState extends State<_TasksKineticHero> {
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Text(
-            'Start with a calm daily to-do list, then grow into schedules, '
-            'roles, and project boards when work scales.',
+            widget.copy.heroSubtitle,
             style: textTheme.bodyLarge?.copyWith(
               fontSize: widget.isPhone ? 16.5 : 19.0,
               color: tokens.inkMuted,
@@ -318,7 +314,9 @@ class _TasksKineticHeroState extends State<_TasksKineticHero> {
         const SizedBox(height: 28),
         AsodyaButton(
           key: TasksHomeView.primaryCtaKey,
-          label: widget.isSignedIn ? 'Open Workspace' : 'Sign In',
+          label: widget.isSignedIn
+              ? widget.copy.openWorkspaceCta
+              : widget.copy.signInCta,
           size: AsodyaButtonSize.large,
           variant: AsodyaButtonVariant.primary,
           leading: AsodyaIcon(
@@ -396,16 +394,16 @@ class _TasksKineticHeroState extends State<_TasksKineticHero> {
         runSpacing: AsodyaSpacing.xs,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
-          for (int i = 0; i < _stages.length; i++) ...<Widget>[
+          for (int i = 0; i < widget.copy.heroKineticStages.length; i++) ...<Widget>[
             _buildStageChip(
               context,
               tokens,
               textTheme,
               index: i,
-              label: _stages[i],
+              label: widget.copy.heroKineticStages[i],
               duration: duration,
             ),
-            if (i < _stages.length - 1)
+            if (i < widget.copy.heroKineticStages.length - 1)
               AnimatedContainer(
                 duration: duration,
                 width: widget.isPhone ? 12 : 22,
@@ -427,7 +425,7 @@ class _TasksKineticHeroState extends State<_TasksKineticHero> {
     required Duration duration,
   }) {
     final bool isCompleted =
-        index < _activeStage || (index == _stages.length - 1 && _activeStage == index);
+        index < _activeStage || (index == _stageCount - 1 && _activeStage == index);
     final bool isActive = index == _activeStage;
     final Color boxColor = isCompleted
         ? tokens.brandGreen

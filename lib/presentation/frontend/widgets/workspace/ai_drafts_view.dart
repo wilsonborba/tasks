@@ -17,6 +17,7 @@ class AiDraftsView extends StatefulWidget {
     required this.draftsController,
     required this.onDraftApplied,
     this.searchQuery = '',
+    this.initialDraftId,
   });
 
   static const Key applyDraftButtonKey =
@@ -30,6 +31,7 @@ class AiDraftsView extends StatefulWidget {
   final DraftsController draftsController;
   final String searchQuery;
   final VoidCallback onDraftApplied;
+  final String? initialDraftId;
 
   @override
   State<AiDraftsView> createState() => _AiDraftsViewState();
@@ -39,9 +41,41 @@ class _AiDraftsViewState extends State<AiDraftsView> {
   DraftStatus? _filterStatus = DraftStatus.pendingReview;
   final Set<int> _selectedIndices = <int>{};
   String? _loadedDetailId;
+  String? _autoSyncedDraftId;
   bool _busy = false;
   String? _banner;
   bool _bannerIsError = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncSelectedDetailFromController();
+  }
+
+  @override
+  void didUpdateWidget(covariant AiDraftsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialDraftId != widget.initialDraftId) {
+      _autoSyncedDraftId = null;
+      _syncSelectedDetailFromController();
+    }
+  }
+
+  void _syncSelectedDetailFromController() {
+    final AiDraftDetail? detail = widget.draftsController.selectedDraft;
+    final String? targetId = widget.initialDraftId?.trim();
+    if (detail != null &&
+        targetId != null &&
+        targetId.isNotEmpty &&
+        detail.summary.id == targetId &&
+        _autoSyncedDraftId != targetId) {
+      _autoSyncedDraftId = targetId;
+      _loadedDetailId = detail.summary.id;
+      _selectedIndices
+        ..clear()
+        ..addAll(List<int>.generate(detail.items.length, (int i) => i));
+    }
+  }
 
   Future<void> _openDraft(AiDraftSummary draft) async {
     setState(() {
@@ -216,6 +250,7 @@ class _AiDraftsViewState extends State<AiDraftsView> {
     return ListenableBuilder(
       listenable: widget.draftsController,
       builder: (BuildContext context, Widget? _) {
+        _syncSelectedDetailFromController();
         final DraftsController ctrl = widget.draftsController;
         final String q = widget.searchQuery.trim().toLowerCase();
         final List<AiDraftSummary> filtered = ctrl.drafts
