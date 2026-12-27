@@ -1,0 +1,118 @@
+name: Apple Release Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional existing GitHub release tag to attach built binaries
+        required: false
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apple-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apple:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      PUB_CACHE: ${{ github.workspace }}/.cache/pub
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.inputs.release_tag || github.ref }}
+
+      - name: Install Flutter 3.41.4
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/tmp dist
+          echo "TMPDIR=$GITHUB_WORKSPACE/.cache/tmp" >> "$GITHUB_ENV"
+          git clone --quiet --depth 1 --branch 3.41.4 https://github.com/flutter/flutter.git .cache/flutter
+          test "$(git -C .cache/flutter rev-parse HEAD)" = ff37bef603469fb030f2b72995ab929ccfc227f0
+          echo "$GITHUB_WORKSPACE/.cache/flutter/bin" >> "$GITHUB_PATH"
+          .cache/flutter/bin/flutter config --no-analytics
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build macOS release bundle
+        run: flutter build macos --release
+
+      - name: Package macOS DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="build/macos/Build/Products/Release/Tasks.app"
+          if [[ ! -d "$APP_PATH" ]]; then
+            APP_PATH="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -n 1)"
+          fi
+          test -d "$APP_PATH"
+          APP_NAME="$(basename "$APP_PATH")"
+          STAGE=".cache/dmg-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          ditto "$APP_PATH" "$STAGE/$APP_NAME"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "Tasks" -srcfolder "$STAGE" -ov -format UDZO dist/tasks-macos-universal.dmg
+          hdiutil verify dist/tasks-macos-universal.dmg
+          rm -rf "$STAGE"
+
+      - name: Build unsigned iOS release bundle
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned iOS IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          IOS_APP="build/ios/iphoneos/Runner.app"
+          if [[ ! -d "$IOS_APP" ]]; then
+            IOS_APP="$(find build/ios/iphoneos -maxdepth 1 -name '*.app' | head -n 1)"
+          fi
+          test -d "$IOS_APP"
+          IOS_APP_NAME="$(basename "$IOS_APP")"
+          STAGE=".cache/ipa-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/Payload"
+          ditto "$IOS_APP" "$STAGE/Payload/$IOS_APP_NAME"
+          (cd "$STAGE" && zip -qry "$GITHUB_WORKSPACE/dist/tasks-ios-unsigned.ipa" Payload)
+          rm -rf "$STAGE"
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          shasum -a 256 tasks-macos-universal.dmg tasks-ios-unsigned.ipa > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tasks-apple-release-${{ github.run_id }}
+          path: |
+            dist/tasks-macos-universal.dmg
+            dist/tasks-ios-unsigned.ipa
+            dist/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Upload binaries to GitHub Release
+        if: github.event_name == 'release' || github.event.inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag || github.event.release.tag_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
+            dist/tasks-macos-universal.dmg \
+            dist/tasks-ios-unsigned.ipa \
+            dist/SHA256SUMS.txt \
+            --clobber

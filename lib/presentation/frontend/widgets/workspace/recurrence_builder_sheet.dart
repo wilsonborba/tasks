@@ -213,8 +213,6 @@ class _RecurrenceBuilderSheetState extends State<RecurrenceBuilderSheet> {
 
     return AsodyaCard(
       maxWidth: AsodyaSpacing.formMaxWidth,
-      accentEdge: AsodyaAccentEdge.top,
-      accentColor: tokens.brandPurple,
       borderRadius: AsodyaRadius.modal,
       padding: const EdgeInsets.all(AsodyaSpacing.xl),
       child: Column(

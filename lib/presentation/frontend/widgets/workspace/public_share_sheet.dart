@@ -223,10 +223,6 @@ class _PublicShareSheetState extends State<PublicShareSheet> {
 
     return AsodyaCard(
       maxWidth: AsodyaSpacing.formMaxWidth,
-      accentEdge: AsodyaAccentEdge.top,
-      accentColor: _isCurrentlyPublic
-          ? tokens.semantic.warning.accent
-          : tokens.brandCyan,
       borderRadius: AsodyaRadius.modal,
       padding: const EdgeInsets.all(AsodyaSpacing.xl),
       child: Column(

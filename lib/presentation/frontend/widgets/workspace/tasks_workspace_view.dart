@@ -433,6 +433,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
               app: AsodyaAppId.tasks,
               proportionalSidebar: true,
               useEndDrawer: true,
+              showThemeToggle: true,
               sidebarSections: sidebarSections,
               sidebarStatusCard: statusCard,
               activeItemId: _activeSectionId,

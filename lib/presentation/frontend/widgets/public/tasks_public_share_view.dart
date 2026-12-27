@@ -124,8 +124,6 @@ class _TasksPublicShareViewState extends State<TasksPublicShareView> {
         constraints: const BoxConstraints(maxWidth: 680),
         child: AsodyaCard(
           maxWidth: 680,
-          accentEdge: AsodyaAccentEdge.left,
-          accentColor: taskStatusAccentColor(task.status, tokens),
           padding: const EdgeInsets.all(AsodyaSpacing.xl),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

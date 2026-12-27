@@ -1,15 +1,17 @@
 /// Airy editorial `/` Home view rendered inside `AsodyaPublicShell`.
 library;
 
+import 'dart:async';
+
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'tasks_landing_visuals.dart';
 
-/// Calm editorial portfolio landing page for `tasks.asodya.com/` (`AS3.RULE.03`).
+/// Calm editorial portfolio landing page for `tasks.asodya.com/` (`AS3.LAWS.v1`).
 ///
-/// Built in 5 airy sections matching Annotations and Jira/Linear simplicity:
-/// 1. Left-aligned editorial hero with strictly 1 primary CTA.
+/// Built in 5 airy sections:
+/// 1. Task-native kinetic hero with theme-paired `G5+G1` momentum scene and strictly 1 primary CTA.
 /// 2. One wide interactive product showcase window (`List | Board | Schedules | Goals`).
 /// 3. Clean 4-platform download strip linking to `/downloads`.
 /// 4. Two side-by-side mode cards (`Daily To-Do`, `Structured Projects`).
@@ -26,6 +28,9 @@ class TasksHomeView extends StatelessWidget {
   static const Key heroSectionKey = ValueKey<String>('tasks_home_hero_section');
   static const Key heroHeadlineKey =
       ValueKey<String>('tasks_home_hero_headline');
+  static const Key heroSceneKey = ValueKey<String>('tasks_home_hero_scene');
+  static const Key kineticStripKey =
+      ValueKey<String>('tasks_home_kinetic_strip');
   static const Key primaryCtaKey = ValueKey<String>('tasks_home_primary_cta');
   static const Key overviewLinkKey =
       ValueKey<String>('tasks_home_overview_link');
@@ -40,6 +45,14 @@ class TasksHomeView extends StatelessWidget {
   static const Key featureAiShareCardKey =
       ValueKey<String>('tasks_home_feature_ai_share');
 
+  static const String lightHeroSceneAsset =
+      'lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_light.jpg';
+  static const String darkHeroSceneAsset =
+      'lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_dark.jpg';
+
+  static Key kineticStageKey(int index) =>
+      ValueKey<String>('tasks_home_kinetic_stage_$index');
+
   final bool isSignedIn;
   final VoidCallback onPrimaryCta;
   final ValueChanged<String> onNavigateRoute;
@@ -47,7 +60,6 @@ class TasksHomeView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
-    final TextTheme textTheme = Theme.of(context).textTheme;
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
@@ -60,15 +72,15 @@ class TasksHomeView extends StatelessWidget {
           children: <Widget>[
             SizedBox(height: isPhone ? 8 : 24),
 
-            // 1. Airy Editorial Hero (zero eyebrow badge, strictly 1 primary CTA).
+            // 1. Task-Native Kinetic Hero (zero eyebrow pills, strictly 1 primary CTA).
             KeyedSubtree(
               key: TasksHomeView.heroSectionKey,
-              child: _buildHeroSection(
-                context,
-                tokens,
-                textTheme,
+              child: _TasksKineticHero(
+                tokens: tokens,
                 viewportWidth: viewportWidth,
                 isPhone: isPhone,
+                isSignedIn: isSignedIn,
+                onPrimaryCta: onPrimaryCta,
               ),
             ),
 
@@ -181,139 +193,307 @@ class TasksHomeView extends StatelessWidget {
       },
     );
   }
+}
 
-  Widget _buildHeroSection(
-    BuildContext context,
-    AsodyaColorTokens tokens,
-    TextTheme textTheme, {
-    required double viewportWidth,
-    required bool isPhone,
-  }) {
-    final double headlineSize = viewportWidth < 600
-        ? 40.0
-        : viewportWidth < 1000
-            ? 52.0
-            : 64.0;
+class _TasksKineticHero extends StatefulWidget {
+  const _TasksKineticHero({
+    required this.tokens,
+    required this.viewportWidth,
+    required this.isPhone,
+    required this.isSignedIn,
+    required this.onPrimaryCta,
+  });
+
+  final AsodyaColorTokens tokens;
+  final double viewportWidth;
+  final bool isPhone;
+  final bool isSignedIn;
+  final VoidCallback onPrimaryCta;
+
+  @override
+  State<_TasksKineticHero> createState() => _TasksKineticHeroState();
+}
+
+class _TasksKineticHeroState extends State<_TasksKineticHero> {
+  static const List<String> _stages = <String>[
+    'Capture',
+    'Schedule',
+    'Complete',
+  ];
+
+  Timer? _cycleTimer;
+  int _activeStage = 0;
+  bool _reducedMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool disableAnimations = MediaQuery.disableAnimationsOf(context);
+    if (disableAnimations) {
+      _cycleTimer?.cancel();
+      _cycleTimer = null;
+      _reducedMotion = true;
+      _activeStage = _stages.length - 1;
+    } else if (_reducedMotion || _cycleTimer == null) {
+      _reducedMotion = false;
+      _startTimer();
+    }
+  }
+
+  void _startTimer() {
+    _cycleTimer?.cancel();
+    _cycleTimer = Timer.periodic(
+      const Duration(milliseconds: 2400),
+      (_) {
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _activeStage = (_activeStage + 1) % _stages.length;
+        });
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _cycleTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AsodyaColorTokens tokens = widget.tokens;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final double headlineSize = widget.viewportWidth < 600
+        ? 38.0
+        : widget.viewportWidth < 1000
+            ? 50.0
+            : 60.0;
     final TextStyle headlineStyle =
         (textTheme.displayLarge ?? const TextStyle()).copyWith(
       fontSize: headlineSize,
-      height: 1.08,
+      height: 1.06,
       letterSpacing: -headlineSize * 0.02,
       fontWeight: FontWeight.w700,
       color: tokens.inkPrimary,
     );
 
-    return Column(
+    final bool isDark = tokens.brightness == Brightness.dark;
+    final String sceneAsset = isDark
+        ? TasksHomeView.darkHeroSceneAsset
+        : TasksHomeView.lightHeroSceneAsset;
+
+    final Widget copyColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
+          constraints: const BoxConstraints(maxWidth: 680),
           child: Semantics(
             header: true,
-            label: 'Plan your day. Ship every project.',
-            excludeSemantics: true,
-            child: Text.rich(
+            label: 'Turn intent into motion.',
+            child: Text(
+              'Turn intent\ninto motion.',
               key: TasksHomeView.heroHeadlineKey,
-              TextSpan(
-                style: headlineStyle,
-                children: <InlineSpan>[
-                  const TextSpan(text: 'Plan your day. '),
-                  WidgetSpan(
-                    alignment: PlaceholderAlignment.baseline,
-                    baseline: TextBaseline.alphabetic,
-                    child: CustomPaint(
-                      painter: _HeroWordHighlightPainter(
-                        highlight: tokens.brandGreen.withValues(
-                          alpha: tokens.brightness == Brightness.dark
-                              ? 0.28
-                              : 0.22,
-                        ),
-                        underline: tokens.brandPurple,
-                      ),
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: headlineSize * 0.06,
-                        ),
-                        child: Text('Ship', style: headlineStyle),
-                      ),
-                    ),
-                  ),
-                  const TextSpan(text: ' every project.'),
-                ],
-              ),
+              style: headlineStyle,
             ),
           ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
+        _buildKineticStrip(context, tokens, textTheme),
+        const SizedBox(height: 20),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 580),
+          constraints: const BoxConstraints(maxWidth: 560),
           child: Text(
-            'Start with a simple daily to-do list, then expand into boards, '
-            'custom schedules, roles, and goals when you need them.',
+            'Start with a calm daily to-do list, then grow into schedules, '
+            'roles, and project boards when work scales.',
             style: textTheme.bodyLarge?.copyWith(
-              fontSize: isPhone ? 17 : 20,
+              fontSize: widget.isPhone ? 16.5 : 19.0,
               color: tokens.inkMuted,
               height: 1.5,
             ),
           ),
         ),
-        const SizedBox(height: 32),
+        const SizedBox(height: 28),
         AsodyaButton(
           key: TasksHomeView.primaryCtaKey,
-          label: isSignedIn ? 'Open Workspace' : 'Sign In',
+          label: widget.isSignedIn ? 'Open Workspace' : 'Sign In',
           size: AsodyaButtonSize.large,
           variant: AsodyaButtonVariant.primary,
           leading: AsodyaIcon(
-            isSignedIn ? AsodyaIcons.dashboard : AsodyaIcons.login,
+            widget.isSignedIn ? AsodyaIcons.dashboard : AsodyaIcons.login,
             size: 18,
           ),
-          onPressed: onPrimaryCta,
+          onPressed: widget.onPrimaryCta,
         ),
       ],
     );
-  }
-}
 
-class _HeroWordHighlightPainter extends CustomPainter {
-  const _HeroWordHighlightPainter({
-    required this.highlight,
-    required this.underline,
-  });
-
-  final Color highlight;
-  final Color underline;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final double barY = size.height * 0.78;
-    final Paint highlightPaint = Paint()
-      ..color = highlight
-      ..strokeWidth = size.height * 0.20
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(size.width * 0.04, barY),
-      Offset(size.width * 0.96, barY - 2),
-      highlightPaint,
+    // Borderless G5+G1 theme-paired scene blending directly into L0 canvas.
+    final Widget sceneVisual = ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: widget.viewportWidth >= 960 ? 440 : 340,
+        maxHeight: widget.viewportWidth >= 960 ? 400 : 260,
+      ),
+      child: Image.asset(
+        sceneAsset,
+        key: TasksHomeView.heroSceneKey,
+        fit: BoxFit.contain,
+        semanticLabel: 'Tasks workflow momentum illustration',
+      ),
     );
 
-    final Path arc = Path()
-      ..moveTo(size.width * 0.05, size.height * 0.91)
-      ..quadraticBezierTo(
-        size.width * 0.50,
-        size.height * 0.85,
-        size.width * 0.95,
-        size.height * 0.90,
+    if (widget.viewportWidth >= 960) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          Expanded(flex: 6, child: copyColumn),
+          const SizedBox(width: 48),
+          Expanded(
+            flex: 5,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: sceneVisual,
+            ),
+          ),
+        ],
       );
-    final Paint underlinePaint = Paint()
-      ..color = underline
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = (size.height * 0.045).clamp(2.0, 4.0)
-      ..strokeCap = StrokeCap.round;
-    canvas.drawPath(arc, underlinePaint);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        copyColumn,
+        SizedBox(height: widget.isPhone ? 28 : 36),
+        Center(child: sceneVisual),
+      ],
+    );
   }
 
-  @override
-  bool shouldRepaint(_HeroWordHighlightPainter oldDelegate) =>
-      oldDelegate.highlight != highlight || oldDelegate.underline != underline;
+  Widget _buildKineticStrip(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+  ) {
+    final Duration duration =
+        _reducedMotion ? Duration.zero : const Duration(milliseconds: 280);
+
+    return Container(
+      key: TasksHomeView.kineticStripKey,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AsodyaSpacing.md,
+        vertical: 10,
+      ),
+      decoration: BoxDecoration(
+        color: tokens.surfaceL1,
+        borderRadius: AsodyaRadius.controlBorder,
+        border: Border.all(color: tokens.border),
+      ),
+      child: Wrap(
+        spacing: AsodyaSpacing.md,
+        runSpacing: AsodyaSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          for (int i = 0; i < _stages.length; i++) ...<Widget>[
+            _buildStageChip(
+              context,
+              tokens,
+              textTheme,
+              index: i,
+              label: _stages[i],
+              duration: duration,
+            ),
+            if (i < _stages.length - 1)
+              AnimatedContainer(
+                duration: duration,
+                width: widget.isPhone ? 12 : 22,
+                height: 2,
+                color: i < _activeStage ? tokens.brandGreen : tokens.border,
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStageChip(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme, {
+    required int index,
+    required String label,
+    required Duration duration,
+  }) {
+    final bool isCompleted =
+        index < _activeStage || (index == _stages.length - 1 && _activeStage == index);
+    final bool isActive = index == _activeStage;
+    final Color boxColor = isCompleted
+        ? tokens.brandGreen
+        : (isActive ? tokens.brandPurple.withValues(alpha: 0.14) : Colors.transparent);
+    final Color borderColor = isCompleted
+        ? tokens.brandGreen
+        : (isActive ? tokens.brandPurple : tokens.border);
+
+    return InkWell(
+      key: TasksHomeView.kineticStageKey(index),
+      borderRadius: AsodyaRadius.tagBorder,
+      onTap: () {
+        setState(() => _activeStage = index);
+        if (!_reducedMotion) {
+          _startTimer();
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            AnimatedContainer(
+              duration: duration,
+              width: 18,
+              height: 18,
+              decoration: BoxDecoration(
+                color: boxColor,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(color: borderColor, width: 1.5),
+              ),
+              child: Center(
+                child: AnimatedScale(
+                  duration: duration,
+                  curve: _reducedMotion ? Curves.linear : Curves.easeOutBack,
+                  scale: isCompleted ? 1.0 : (isActive ? 0.55 : 0.0),
+                  child: isCompleted
+                      ? AsodyaIcon(
+                          AsodyaIcons.check,
+                          size: 12,
+                          color: tokens.onBrandGreen,
+                        )
+                      : Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: tokens.brandPurple,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: textTheme.labelLarge?.copyWith(
+                color: isActive || isCompleted
+                    ? tokens.inkPrimary
+                    : tokens.inkMuted,
+                fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

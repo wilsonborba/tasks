@@ -66,6 +66,7 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
   TaskHorizon? _horizon;
   bool _saving = false;
   String? _feedback;
+  bool _feedbackIsError = false;
 
   @override
   void initState() {
@@ -134,6 +135,7 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
     setState(() {
       _saving = true;
       _feedback = null;
+      _feedbackIsError = false;
     });
     try {
       final String dueRaw = _dueDateController.text.trim();
@@ -168,6 +170,7 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
         setState(() {
           _saving = false;
           _feedback = 'Saved task changes.';
+          _feedbackIsError = false;
         });
       }
     } on ApiException catch (e) {
@@ -175,6 +178,7 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
         setState(() {
           _saving = false;
           _feedback = e.text;
+          _feedbackIsError = true;
         });
       }
     }
@@ -210,7 +214,10 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
     if (updated != null && mounted) {
       await widget.tasksController.saveTaskSchedule(widget.task.id, updated);
       if (mounted) {
-        setState(() => _feedback = 'Schedule updated.');
+        setState(() {
+          _feedback = 'Schedule updated.';
+          _feedbackIsError = false;
+        });
       }
     }
   }
@@ -225,7 +232,10 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
       kind: ReminderKind.notification,
     );
     if (mounted) {
-      setState(() => _feedback = 'Reminder scheduled for 1 hour from now.');
+      setState(() {
+        _feedback = 'Reminder scheduled for 1 hour from now.';
+        _feedbackIsError = false;
+      });
     }
   }
 
@@ -243,6 +253,7 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
         _feedback = target == TaskKind.workItem
             ? 'Promoted to structured Work Item.'
             : 'Switched back to simple To-Do.';
+        _feedbackIsError = false;
       });
     }
   }
@@ -465,8 +476,12 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
                       const SizedBox(height: AsodyaSpacing.sm),
                       AsodyaBadge(
                         label: _feedback!,
-                        tone: AsodyaBadgeTone.success,
-                        accentEdge: AsodyaAccentEdge.left,
+                        tone: _feedbackIsError
+                            ? AsodyaBadgeTone.danger
+                            : AsodyaBadgeTone.success,
+                        accentEdge: _feedbackIsError
+                            ? AsodyaAccentEdge.left
+                            : null,
                       ),
                     ],
 

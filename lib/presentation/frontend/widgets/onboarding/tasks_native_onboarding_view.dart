@@ -194,8 +194,6 @@ class _TasksNativeEntryViewState extends State<TasksNativeEntryView> {
 
                 final Widget card = AsodyaCard(
                   maxWidth: AsodyaSpacing.formMaxWidth,
-                  accentEdge: AsodyaAccentEdge.left,
-                  accentColor: tokens.brandPurple,
                   padding: const EdgeInsets.all(AsodyaSpacing.xl),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -312,7 +310,9 @@ class _TasksNativeEntryViewState extends State<TasksNativeEntryView> {
                           tone: widget.authController.errorMessage != null
                               ? AsodyaBadgeTone.warning
                               : AsodyaBadgeTone.info,
-                          accentEdge: AsodyaAccentEdge.left,
+                          accentEdge: widget.authController.errorMessage != null
+                              ? AsodyaAccentEdge.left
+                              : null,
                         ),
                       ],
                       const SizedBox(height: AsodyaSpacing.lg),
