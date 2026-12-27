@@ -376,14 +376,60 @@ void main() {
       );
       final PlatformDownloadCatalog catalog = await client.loadCatalog();
       expect(catalog.hasAnyAvailable, isTrue);
-      expect(catalog[DownloadPlatform.linux]?.asset?.installCommand,
-          'curl -fsSL https://tasks.asodya.com/install.sh | bash');
+      expect(
+        catalog[DownloadPlatform.linux]?.asset?.installCommand,
+        'curl -fsSL https://api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz | tar -xz',
+      );
       expect(catalog[DownloadPlatform.macos]?.asset?.filename,
           'tasks-0.1.0-macos.dmg');
       expect(catalog[DownloadPlatform.android]?.asset?.filename,
           'tasks-0.1.0-android.apk');
       expect(
           catalog[DownloadPlatform.ios]?.asset?.filename, 'tasks-0.1.0-ios.ipa');
+      for (final DownloadPlatform platform in DownloadPlatform.values) {
+        final Uri? dl = catalog[platform]?.asset?.downloadUrl;
+        expect(dl, isNotNull);
+        expect(dl!.host, 'api.asodya.com');
+        expect(dl.path, startsWith('/apps/tasks/v1/downloads/'));
+      }
+    });
+
+    test('resolves macOS development.zip fallback from /downloads/macos when installer is unavailable', () async {
+      const String validSha =
+          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      final MockClient mock = MockClient((http.Request req) async {
+        if (req.url.path == '/apps/tasks/v1/downloads/macos/installer') {
+          return _okEnvelope('download_metadata_retrieved', <String, dynamic>{
+            'available': false,
+            'download_path': '/downloads/macos/installer.dmg',
+          });
+        }
+        if (req.url.path == '/apps/tasks/v1/downloads/macos') {
+          return _okEnvelope('download_metadata_retrieved', <String, dynamic>{
+            'available': true,
+            'download_path': '/downloads/macos/development.zip',
+            'version': '1.1.0',
+            'filename': 'tasks-1.1.0-macos-universal-development.zip',
+            'size_bytes': 4096,
+            'sha256': validSha,
+          });
+        }
+        return _okEnvelope('download_metadata_retrieved', <String, dynamic>{
+          'available': false,
+        });
+      });
+
+      final ReleaseDownloadsClient client = ReleaseDownloadsClient(
+        settings: settings,
+        transport: GatewayHttpTransport(client: mock),
+      );
+      final PlatformDownloadCatalog catalog =
+          await client.loadCatalog(fallbackToGitHubReleases: false);
+      expect(catalog[DownloadPlatform.macos]?.isAvailable, isTrue);
+      expect(
+        catalog[DownloadPlatform.macos]?.asset?.downloadUrl.toString(),
+        'https://api.asodya.com/apps/tasks/v1/downloads/macos/development.zip',
+      );
     });
   });
 
