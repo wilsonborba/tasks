@@ -1,6 +1,21 @@
 # Changelog
 
 
+## v1.1.0 - 2026-12-27
+
+
+### Chores
+
+- Synchronize development with v1.0.0
+
+- Synchronize feature line with v1.0.0
+
+
+### Features
+
+- Rebuild tasks landing visuals and align workspace to AS3.DASHBOARD.v2
+
+
 ## v1.0.0 - 2026-12-26
 
 
@@ -15,9 +30,15 @@
 
 - Promote tasks v1.0.0 features to development
 
+- Prepare Tasks v1.0.0
+
+- Publish Tasks v1.0.0
+
 
 ### Features
 
 - Implement Tasks core, DAL, domain layer, wildcard SSO, and locked icons
 
 - Build Tasks web portfolio, native onboarding, and multi-platform workspace
+
+

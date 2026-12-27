@@ -19,6 +19,7 @@ class TasksKanbanView extends StatefulWidget {
     required this.workspacesController,
     required this.tasksController,
     required this.onInspectTask,
+    this.searchQuery = '',
   });
 
   static const Key createProjectButtonKey =
@@ -34,6 +35,7 @@ class TasksKanbanView extends StatefulWidget {
   final String workspaceId;
   final WorkspacesController workspacesController;
   final TasksController tasksController;
+  final String searchQuery;
   final ValueChanged<TaskSummary> onInspectTask;
 
   @override
@@ -47,12 +49,20 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
   TaskStatus _mobileActiveColumn = TaskStatus.todo;
 
   List<TaskSummary> _filteredTasks(List<TaskSummary> source) {
+    final String q = widget.searchQuery.trim().toLowerCase();
     return source.where((TaskSummary t) {
       if (_selectedProjectId != null && t.projectId != _selectedProjectId) {
         return false;
       }
       if (_selectedListId != null && t.listId != _selectedListId) {
         return false;
+      }
+      if (q.isNotEmpty) {
+        final String hay =
+            '${t.title} ${t.taskKey ?? ''} ${t.ownerAppId}'.toLowerCase();
+        if (!hay.contains(q)) {
+          return false;
+        }
       }
       return true;
     }).toList();

@@ -71,8 +71,24 @@ class AuthStateController extends ChangeNotifier {
     }
   }
 
-  String? get avatarUrl =>
-      _user == null ? null : _repository.buildAvatarUrl(_user!.userUuidId);
+  String? get avatarUrl {
+    final AuthSessionUser? current = _user;
+    if (current == null) {
+      return null;
+    }
+    final String? explicit = current.avatarUrl?.trim();
+    if (explicit != null && explicit.isNotEmpty) {
+      if (explicit.startsWith('http://') || explicit.startsWith('https://')) {
+        return explicit;
+      }
+      if (explicit.startsWith('/')) {
+        final Uri base = Uri.parse(_repository.buildAvatarUrl(current.userUuidId));
+        return Uri.parse('${base.scheme}://${base.authority}$explicit')
+            .toString();
+      }
+    }
+    return _repository.buildAvatarUrl(current.userUuidId);
+  }
 
   Future<void> checkSession({bool loadLegalConsent = false}) async {
     _status = AuthSessionStatus.checking;

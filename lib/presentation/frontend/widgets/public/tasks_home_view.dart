@@ -5,11 +5,15 @@ import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
 import '../../components/tasks_common_widgets.dart';
+import 'tasks_landing_visuals.dart';
 
 /// Dedicated portfolio home content for `tasks.asodya.com/` (`AS3.RULE.03`).
 ///
-/// Features a clean split hero, live interactive feature preview, and a
-/// horizontal 4-stage carousel linking to dedicated routed pages.
+/// Features an asymmetric split hero with strictly 1 primary CTA and rich
+/// workspace + 3D preview showcase, an interactive live preview paired with
+/// architectural trust highlights, alternating visual showcases for Progressive
+/// Simplicity and Schedules/Roles/Goals, an interactive 4-layer carousel, and
+/// a bounded Ecosystem & AI Integration bento grid.
 class TasksHomeView extends StatefulWidget {
   const TasksHomeView({
     super.key,
@@ -18,10 +22,8 @@ class TasksHomeView extends StatefulWidget {
     required this.onNavigateRoute,
   });
 
+  static const Key heroSectionKey = ValueKey<String>('tasks_home_hero_section');
   static const Key primaryCtaKey = ValueKey<String>('tasks_home_primary_cta');
-  static const Key overviewCtaKey = ValueKey<String>('tasks_home_overview_cta');
-  static const Key downloadsCtaKey =
-      ValueKey<String>('tasks_home_downloads_cta');
   static const Key carouselNextKey =
       ValueKey<String>('tasks_home_carousel_next');
   static const Key carouselPrevKey =
@@ -106,8 +108,7 @@ class _TasksHomeViewState extends State<TasksHomeView> {
 
   @override
   Widget build(BuildContext context) {
-    final AsodyaThemeExtension ext = AsodyaThemeExtension.of(context);
-    final AsodyaColorTokens tokens = ext.colors;
+    final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return LayoutBuilder(
@@ -118,54 +119,46 @@ class _TasksHomeViewState extends State<TasksHomeView> {
         final bool isMobile = AsodyaSpacing.isMobile(width);
         final bool isDesktop = AsodyaSpacing.isDesktop(width);
         final bool minimal3d = AsodyaTheme.isMinimal3dMode(context);
+        final bool showFloatingCast = !isMobile && !minimal3d;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            // Split Hero section.
-            isDesktop
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      Expanded(
-                        flex: 3,
-                        child: _buildHeroCopy(context, tokens, textTheme),
-                      ),
-                      if (!minimal3d) ...<Widget>[
+            // 1. Asymmetric Split Hero: strictly 1 primary CTA + rich visual showcase.
+            KeyedSubtree(
+              key: TasksHomeView.heroSectionKey,
+              child: isDesktop
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Expanded(
+                          flex: 5,
+                          child: _buildHeroCopy(context, tokens, textTheme),
+                        ),
                         const SizedBox(width: AsodyaSpacing.xl),
-                        const Flexible(
-                          flex: 2,
-                          child: Center(
-                            child: AsodyaFloatingAvatar.forState(
-                              state: AsodyaVisualState.welcome,
-                              castMember: AsodyaCastMember.woman,
-                              height: 244,
-                            ),
+                        Expanded(
+                          flex: 6,
+                          child: HeroWorkspaceShowcaseVisual(
+                            showFloatingCast: showFloatingCast,
                           ),
                         ),
                       ],
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      _buildHeroCopy(context, tokens, textTheme),
-                      if (!isMobile && !minimal3d) ...<Widget>[
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        _buildHeroCopy(context, tokens, textTheme),
                         const SizedBox(height: AsodyaSpacing.xl),
-                        const Center(
-                          child: AsodyaFloatingAvatar.forState(
-                            state: AsodyaVisualState.welcome,
-                            castMember: AsodyaCastMember.woman,
-                            height: 196,
-                          ),
+                        HeroWorkspaceShowcaseVisual(
+                          showFloatingCast: showFloatingCast,
                         ),
                       ],
-                    ],
-                  ),
+                    ),
+            ),
 
             const SizedBox(height: AsodyaSpacing.xxl),
 
-            // Interactive preview + bounded highlights (AS3.RULE.01).
+            // 2. Interactive Workspace Preview + Sculptural 3D Architectural Highlights.
             isDesktop
                 ? Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,8 +189,81 @@ class _TasksHomeViewState extends State<TasksHomeView> {
 
             const SizedBox(height: AsodyaSpacing.xxl),
 
-            // Horizontal 4-stage progressive carousel (AS3.RULE.03).
+            // 3. Showcase 1: Progressive Simplicity (copy + Hierarchy/Kanban visual).
+            _buildTwoColumnShowcase(
+              isDesktop: isDesktop,
+              visualFirst: false,
+              narrative: _buildShowcaseCopy(
+                context,
+                tokens,
+                textTheme,
+                eyebrow: 'Progressive Simplicity',
+                title: 'From Daily Checklist to Structured Engineering Projects',
+                body:
+                    'Start by typing one task title. Activate Projects, Lists, '
+                    'Workflow Flags, 5-column Kanban boards, and Subtasks only '
+                    'when your scope grows.',
+                bullets: const <String>[
+                  'Promote any simple To-Do into a structured Work Item in one click',
+                  'Fixed 5-state core lifecycle: Idea, To Do, In Progress, Completed, Cancelled',
+                  'Clean hierarchy path: Workspace / Project / List / Task / Subtask',
+                ],
+                linkLabel: 'Explore Progressive Stages',
+                route: '/overview/features',
+              ),
+              visual: const HierarchyKanbanVisual(),
+            ),
+
+            const SizedBox(height: AsodyaSpacing.xxl),
+
+            // 4. Showcase 2: Flexible Schedules, Life Roles & Goals.
+            _buildTwoColumnShowcase(
+              isDesktop: isDesktop,
+              visualFirst: true,
+              narrative: _buildShowcaseCopy(
+                context,
+                tokens,
+                textTheme,
+                eyebrow: 'Independent Layers',
+                title: 'Flexible Schedules, Life Roles, and Strategic Goals',
+                body:
+                    'Plan across Today, Week, Month, Semester, and Year horizons. '
+                    'Combine fixed intervals, irregular date sets, or repeating '
+                    'day loops alongside private Life Roles.',
+                bullets: const <String>[
+                  'Custom date collections and repeating offset loops ([1, 3, 7, 15d])',
+                  'Private Focus Roles (Worker, Personal, Sportsman) stay separate from RBAC',
+                  'Goal progress rollups aggregate linked Tasks and Sub-Goals cleanly',
+                ],
+                linkLabel: 'Inspect Recurrence Model',
+                route: '/overview/workflow',
+              ),
+              visual: const ScheduleRolesGoalsVisual(),
+            ),
+
+            const SizedBox(height: AsodyaSpacing.xxl),
+
+            // 5. Horizontal 4-stage interactive carousel (AS3.RULE.03).
             _buildStageCarousel(context, tokens, textTheme, isMobile),
+
+            const SizedBox(height: AsodyaSpacing.xxl),
+
+            // 6. Ecosystem, AI Integration, and Native Downloads Bento Grid.
+            TasksSectionHeader(
+              eyebrow: 'Ecosystem & Native Apps',
+              title: 'Connected Across Asodya Web and Desktop',
+              subtitle:
+                  'Review AI drafts from Annotations, share read-only tasks safely, and run native builds with hardware-backed storage.',
+              trailing: AsodyaButton(
+                label: 'Open Downloads',
+                size: AsodyaButtonSize.small,
+                variant: AsodyaButtonVariant.secondary,
+                leading: const AsodyaIcon(AsodyaIcons.download, size: 14),
+                onPressed: () => widget.onNavigateRoute('/downloads'),
+              ),
+            ),
+            const SizedBox(height: AsodyaSpacing.lg),
+            EcosystemBentoGrid(onNavigateRoute: widget.onNavigateRoute),
           ],
         );
       },
@@ -210,7 +276,7 @@ class _TasksHomeViewState extends State<TasksHomeView> {
     TextTheme textTheme,
   ) {
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 640),
+      constraints: const BoxConstraints(maxWidth: 580),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -240,41 +306,128 @@ class _TasksHomeViewState extends State<TasksHomeView> {
             ),
           ),
           const SizedBox(height: AsodyaSpacing.xl),
-          Wrap(
-            spacing: AsodyaSpacing.sm,
-            runSpacing: AsodyaSpacing.sm,
-            children: <Widget>[
-              AsodyaButton(
-                key: TasksHomeView.primaryCtaKey,
-                label: widget.isSignedIn ? 'Open Workspace' : 'Sign In',
-                size: AsodyaButtonSize.large,
-                variant: AsodyaButtonVariant.primary,
-                leading: AsodyaIcon(
-                  widget.isSignedIn ? AsodyaIcons.dashboard : AsodyaIcons.login,
-                  size: 18,
-                ),
-                onPressed: widget.onPrimaryCta,
-              ),
-              AsodyaButton(
-                key: TasksHomeView.overviewCtaKey,
-                label: 'Explore Overview',
-                size: AsodyaButtonSize.large,
-                variant: AsodyaButtonVariant.secondary,
-                trailing: const AsodyaIcon(AsodyaIcons.arrowRight, size: 16),
-                onPressed: () => widget.onNavigateRoute('/overview'),
-              ),
-              AsodyaButton(
-                key: TasksHomeView.downloadsCtaKey,
-                label: 'Download Apps',
-                size: AsodyaButtonSize.large,
-                variant: AsodyaButtonVariant.ghost,
-                leading: const AsodyaIcon(AsodyaIcons.download, size: 16),
-                onPressed: () => widget.onNavigateRoute('/downloads'),
-              ),
-            ],
+          // Strictly 1 primary CTA in the hero (secondary routes live in top bar).
+          AsodyaButton(
+            key: TasksHomeView.primaryCtaKey,
+            label: widget.isSignedIn ? 'Open Workspace' : 'Sign In',
+            size: AsodyaButtonSize.large,
+            variant: AsodyaButtonVariant.primary,
+            leading: AsodyaIcon(
+              widget.isSignedIn ? AsodyaIcons.dashboard : AsodyaIcons.login,
+              size: 18,
+            ),
+            onPressed: widget.onPrimaryCta,
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildTwoColumnShowcase({
+    required bool isDesktop,
+    required bool visualFirst,
+    required Widget narrative,
+    required Widget visual,
+  }) {
+    if (!isDesktop) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          narrative,
+          const SizedBox(height: AsodyaSpacing.lg),
+          visual,
+        ],
+      );
+    }
+    final List<Widget> children = visualFirst
+        ? <Widget>[
+            Expanded(flex: 6, child: visual),
+            const SizedBox(width: AsodyaSpacing.xl),
+            Expanded(flex: 5, child: narrative),
+          ]
+        : <Widget>[
+            Expanded(flex: 5, child: narrative),
+            const SizedBox(width: AsodyaSpacing.xl),
+            Expanded(flex: 6, child: visual),
+          ];
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: children,
+    );
+  }
+
+  Widget _buildShowcaseCopy(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme, {
+    required String eyebrow,
+    required String title,
+    required String body,
+    required List<String> bullets,
+    required String linkLabel,
+    required String route,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        AsodyaBadge(
+          label: eyebrow,
+          tone: AsodyaBadgeTone.info,
+          accentEdge: AsodyaAccentEdge.left,
+        ),
+        const SizedBox(height: AsodyaSpacing.sm),
+        Text(
+          title,
+          style: textTheme.headlineSmall?.copyWith(
+            color: tokens.inkPrimary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: AsodyaSpacing.sm),
+        Text(
+          body,
+          style: textTheme.bodyMedium?.copyWith(
+            color: tokens.inkMuted,
+            height: 1.5,
+          ),
+        ),
+        const SizedBox(height: AsodyaSpacing.md),
+        for (final String bullet in bullets)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AsodyaSpacing.xs),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: AsodyaIcon(
+                    AsodyaIcons.check,
+                    size: 14,
+                    color: tokens.brandGreen,
+                  ),
+                ),
+                const SizedBox(width: AsodyaSpacing.sm),
+                Expanded(
+                  child: Text(
+                    bullet,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: tokens.inkPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: AsodyaSpacing.sm),
+        AsodyaButton(
+          label: linkLabel,
+          size: AsodyaButtonSize.small,
+          variant: AsodyaButtonVariant.ghost,
+          trailing: const AsodyaIcon(AsodyaIcons.arrowRight, size: 14),
+          onPressed: () => widget.onNavigateRoute(route),
+        ),
+      ],
     );
   }
 
@@ -283,22 +436,42 @@ class _TasksHomeViewState extends State<TasksHomeView> {
     AsodyaColorTokens tokens,
     TextTheme textTheme,
   ) {
-    const List<(String, String, AsodyaIconData)> points =
-        <(String, String, AsodyaIconData)>[
+    const List<({
+      String title,
+      String body,
+      AsodyaCyber3dIconId iconId,
+      Color accent,
+      String? route,
+    })> points = <({
+      String title,
+      String body,
+      AsodyaCyber3dIconId iconId,
+      Color accent,
+      String? route,
+    })>[
       (
-        'One Account Across Asodya',
-        'Wildcard .asodya.com web SSO and OS secure storage native handoff.',
-        AsodyaIcons.shield,
+        title: 'One Account Across Asodya',
+        body:
+            'Wildcard .asodya.com web SSO and OS secure storage native handoff.',
+        iconId: AsodyaCyber3dIconId.shield,
+        accent: AsodyaColors.brandPurpleDark,
+        route: null,
       ),
       (
-        'Private by Default',
-        'Tasks stay private until you preview fields and explicitly confirm public sharing.',
-        AsodyaIcons.lock,
+        title: 'Private by Default',
+        body:
+            'Tasks stay private until you preview fields and explicitly confirm public sharing.',
+        iconId: AsodyaCyber3dIconId.lock,
+        accent: AsodyaColors.brandGreenDark,
+        route: '/overview/api',
       ),
       (
-        'Native Multi-Platform Builds',
-        'Direct Linux, macOS, Android, and iOS release packages verified with SHA-256.',
-        AsodyaIcons.deviceAll,
+        title: 'Native Multi-Platform Builds',
+        body:
+            'Direct Linux, macOS, Android, and iOS release packages verified with SHA-256.',
+        iconId: AsodyaCyber3dIconId.folder,
+        accent: AsodyaColors.brandCyanDark,
+        route: '/downloads',
       ),
     ];
 
@@ -310,19 +483,18 @@ class _TasksHomeViewState extends State<TasksHomeView> {
           AsodyaCard(
             maxWidth: 560,
             accentEdge: AsodyaAccentEdge.left,
-            accentColor: i == 0
-                ? tokens.brandPurple
-                : (i == 1 ? tokens.brandGreen : tokens.brandCyan),
+            accentColor: points[i].accent,
             padding: const EdgeInsets.all(AsodyaSpacing.lg),
+            onTap: points[i].route == null
+                ? null
+                : () => widget.onNavigateRoute(points[i].route!),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                AsodyaIcon(
-                  points[i].$3,
-                  size: 20,
-                  color: i == 0
-                      ? tokens.brandPurple
-                      : (i == 1 ? tokens.brandGreen : tokens.brandCyan),
+                TasksCyber3dIcon(
+                  points[i].iconId,
+                  size: 36,
+                  semanticLabel: points[i].title,
                 ),
                 const SizedBox(width: AsodyaSpacing.md),
                 Expanded(
@@ -330,7 +502,7 @@ class _TasksHomeViewState extends State<TasksHomeView> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        points[i].$1,
+                        points[i].title,
                         style: textTheme.titleSmall?.copyWith(
                           color: tokens.inkPrimary,
                           fontWeight: FontWeight.w700,
@@ -338,7 +510,7 @@ class _TasksHomeViewState extends State<TasksHomeView> {
                       ),
                       const SizedBox(height: AsodyaSpacing.xs),
                       Text(
-                        points[i].$2,
+                        points[i].body,
                         style: textTheme.bodySmall?.copyWith(
                           color: tokens.inkMuted,
                         ),
@@ -368,7 +540,7 @@ class _TasksHomeViewState extends State<TasksHomeView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         TasksSectionHeader(
-          eyebrow: 'Progressive Simplicity',
+          eyebrow: 'Four-Layer Architecture',
           title: 'Four Independent Layers',
           subtitle: 'Use only the layers you need today and activate more later.',
           trailing: Row(
