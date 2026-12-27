@@ -71,6 +71,10 @@ class AuthStateController extends ChangeNotifier {
     }
   }
 
+  Future<PlatformReleaseLookup> checkDesktopUpdate(DownloadPlatform platform) {
+    return _repository.checkDesktopUpdate(platform);
+  }
+
   String? get avatarUrl {
     final AuthSessionUser? current = _user;
     if (current == null) {
@@ -390,6 +394,19 @@ class TasksController extends ChangeNotifier {
 
   List<TaskSummary> subtasksFor(String parentTaskId) =>
       _subtasksByParent[parentTaskId] ?? const <TaskSummary>[];
+
+  /// Loads tasks across all accessible user workspaces (`GET /tasks`).
+  Future<void> loadCrossWorkspaceTasks({
+    SmartView view = SmartView.all,
+    TaskHorizon? horizon,
+    DateTime? anchor,
+  }) async {
+    if (horizon != null) {
+      await loadHorizonView(horizon, anchor: anchor, workspaceId: null);
+      return;
+    }
+    await loadSmartView(view, workspaceId: null, referenceDate: anchor);
+  }
 
   /// Loads tasks for a smart view (My Day, Important, Planned, Inbox, etc.).
   Future<void> loadSmartView(

@@ -88,6 +88,50 @@ class ReleaseDownloadsClient {
     );
   }
 
+  /// Checks desktop update metadata via `GET /apps/tasks/v1/downloads/{linux-x64|macos}`.
+  Future<PlatformReleaseLookup> checkDesktopUpdate(
+    DownloadPlatform platform,
+  ) async {
+    if (platform == DownloadPlatform.linux) {
+      return _fetchGatewayEndpoint(
+        platform: DownloadPlatform.linux,
+        metadataPath: '/downloads/linux-x64',
+        expectedDownloadPaths: const <String>['/downloads/linux-x64/tar.gz'],
+        extensions: const <String>['.tar.gz', '.zip'],
+        channel: AppDistributionChannel.direct,
+      );
+    }
+    if (platform == DownloadPlatform.macos) {
+      final PlatformReleaseLookup canonical = await _fetchGatewayEndpoint(
+        platform: DownloadPlatform.macos,
+        metadataPath: '/downloads/macos',
+        expectedDownloadPaths: const <String>[
+          '/downloads/macos/installer.dmg',
+          '/downloads/macos/development.zip',
+        ],
+        extensions: const <String>['.dmg', '.zip'],
+        channel: AppDistributionChannel.development,
+      );
+      if (canonical.isAvailable) {
+        return canonical;
+      }
+      return _fetchGatewayEndpoint(
+        platform: DownloadPlatform.macos,
+        metadataPath: '/downloads/macos/installer',
+        expectedDownloadPaths: const <String>[
+          '/downloads/macos/installer.dmg',
+          '/downloads/macos/development.zip',
+        ],
+        extensions: const <String>['.dmg', '.zip'],
+        channel: AppDistributionChannel.development,
+      );
+    }
+    return PlatformReleaseLookup(
+      platform: platform,
+      status: ReleaseLookupStatus.unavailable,
+    );
+  }
+
   /// Resolves platform release metadata directly from the public GitHub
   /// Releases API (`https://api.github.com/repos/wilsonborba/tasks/releases`).
   Future<Map<DownloadPlatform, PlatformReleaseLookup>>

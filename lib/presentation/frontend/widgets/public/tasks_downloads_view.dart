@@ -12,8 +12,23 @@ import '../../../../domain/services/tasks_state_controller.dart';
 import '../../components/tasks_common_widgets.dart';
 import '../../handlers/tasks_ui_formatters.dart';
 
+/// Explicit 6-device targets shown on `/downloads` (`AS3.DOWNLOADS.STANDARD.01`).
+enum DownloadDevice {
+  linux(DownloadPlatform.linux),
+  macos(DownloadPlatform.macos),
+  iphone(DownloadPlatform.ios),
+  ipad(DownloadPlatform.ios),
+  androidPhone(DownloadPlatform.android),
+  androidTablet(DownloadPlatform.android);
+
+  const DownloadDevice(this.platform);
+
+  final DownloadPlatform platform;
+}
+
 /// Multi-platform direct distribution hub for Linux (x86_64), macOS,
-/// iOS / iPadOS, and Android routed strictly through `api.asodya.com`.
+/// iPhone, iPad, Android Phone, and Android Tablet routed strictly through
+/// `api.asodya.com`.
 class TasksDownloadsView extends StatefulWidget {
   const TasksDownloadsView({
     super.key,
@@ -31,12 +46,20 @@ class TasksDownloadsView extends StatefulWidget {
       ValueKey<String>('tasks_downloads_source_command');
   static const Key iosGuideButtonKey =
       ValueKey<String>('tasks_downloads_ios_guide');
+  static const Key ipadGuideButtonKey =
+      ValueKey<String>('tasks_downloads_ipad_guide');
 
   static Key platformCardKey(DownloadPlatform platform) =>
       ValueKey<String>('tasks_downloads_card_${platform.name}');
 
   static Key platformDownloadKey(DownloadPlatform platform) =>
       ValueKey<String>('tasks_downloads_action_${platform.name}');
+
+  static Key deviceCardKey(DownloadDevice device) =>
+      ValueKey<String>('tasks_downloads_device_${device.name}');
+
+  static Key deviceDownloadKey(DownloadDevice device) =>
+      ValueKey<String>('tasks_downloads_device_action_${device.name}');
 
   final AppSettings settings;
   final AuthStateController authController;
@@ -72,10 +95,12 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
         final PlatformDownloadCatalog? catalog =
             widget.authController.downloadCatalog;
         final bool loading = widget.authController.isLoadingDownloads;
-        final List<DownloadPlatform> visiblePlatforms =
+        final List<DownloadDevice> visibleDevices =
             widget.platformFilter == null
-                ? DownloadPlatform.values
-                : <DownloadPlatform>[widget.platformFilter!];
+                ? DownloadDevice.values
+                : DownloadDevice.values
+                    .where((DownloadDevice d) => d.platform == widget.platformFilter)
+                    .toList(growable: false);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -162,15 +187,16 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
                     spacing: AsodyaSpacing.lg,
                     runSpacing: AsodyaSpacing.lg,
                     children: <Widget>[
-                      for (final DownloadPlatform platform in visiblePlatforms)
+                      for (final DownloadDevice device in visibleDevices)
                         SizedBox(
                           width: cardWidth,
-                          child: _buildPlatformCard(
+                          child: _buildDeviceCard(
                             context,
                             tokens,
                             textTheme,
-                            platform,
-                            catalog?[platform],
+                            copy,
+                            device,
+                            catalog?[device.platform],
                           ),
                         ),
                     ],
@@ -296,13 +322,22 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
     );
   }
 
-  Widget _buildPlatformCard(
+  bool _isPrimaryPlatformDevice(DownloadDevice device) {
+    return device == DownloadDevice.linux ||
+        device == DownloadDevice.macos ||
+        device == DownloadDevice.iphone ||
+        device == DownloadDevice.androidPhone;
+  }
+
+  Widget _buildDeviceCard(
     BuildContext context,
     AsodyaColorTokens tokens,
     TextTheme textTheme,
-    DownloadPlatform platform,
+    TasksStrings copy,
+    DownloadDevice device,
     PlatformReleaseLookup? lookup,
   ) {
+    final DownloadPlatform platform = device.platform;
     final ReleaseLookupStatus status =
         lookup?.status ?? ReleaseLookupStatus.unavailable;
     final ReleaseAssetMetadata? asset = lookup?.asset;
@@ -316,9 +351,9 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
     };
 
     final String statusLabel = switch (status) {
-      ReleaseLookupStatus.available => 'Available',
-      ReleaseLookupStatus.unavailable => 'Not published yet',
-      ReleaseLookupStatus.error => 'Release check unavailable',
+      ReleaseLookupStatus.available => copy.downloadStatusAvailable,
+      ReleaseLookupStatus.unavailable => copy.downloadStatusUnavailable,
+      ReleaseLookupStatus.error => copy.downloadStatusError,
     };
 
     final Uri fallbackProxyUri = switch (platform) {
@@ -332,15 +367,28 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
         widget.settings.tasksApiUri('/downloads/ios/manual.ipa'),
     };
     final Uri effectiveDownloadUri = asset?.downloadUrl ?? fallbackProxyUri;
-    final String? command = platform == DownloadPlatform.linux
+    final String? command = device == DownloadDevice.linux
         ? (asset?.installCommand ?? widget.settings.linuxInstallCommand)
         : null;
-    final List<String> steps = _installSteps(platform);
+    final String deviceTitle = _deviceTitle(copy, device);
+    final String deviceHint = _deviceHint(copy, device);
+    final List<String> steps = _installSteps(device);
 
-    return AsodyaCard(
-      key: TasksDownloadsView.platformCardKey(platform),
-      maxWidth: null,
-      padding: const EdgeInsets.all(AsodyaSpacing.lg),
+    final Widget downloadButton = AsodyaButton(
+      key: TasksDownloadsView.deviceDownloadKey(device),
+      label: available
+          ? 'Download ${asset.filename}'
+          : _defaultDownloadLabel(device),
+      size: AsodyaButtonSize.medium,
+      variant: available
+          ? AsodyaButtonVariant.primary
+          : AsodyaButtonVariant.secondary,
+      leading: const AsodyaIcon(AsodyaIcons.download, size: 16),
+      onPressed: available ? () => widget.onOpenUri(effectiveDownloadUri) : null,
+    );
+
+    final Widget cardBody = KeyedSubtree(
+      key: TasksDownloadsView.deviceCardKey(device),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -355,14 +403,14 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
                   Row(
                     children: <Widget>[
                       AsodyaIcon(
-                        _platformIcon(platform),
+                        _deviceIcon(device),
                         size: 20,
                         color: available ? tokens.brandGreen : tokens.inkMuted,
                       ),
                       const SizedBox(width: AsodyaSpacing.sm),
                       Expanded(
                         child: Text(
-                          downloadPlatformTitle(platform),
+                          deviceTitle,
                           style: textTheme.titleLarge?.copyWith(
                             color: tokens.inkPrimary,
                             fontWeight: FontWeight.w700,
@@ -383,7 +431,7 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
           ),
           const SizedBox(height: AsodyaSpacing.xs),
           Text(
-            downloadPlatformPackageHint(platform),
+            deviceHint,
             style: textTheme.bodySmall?.copyWith(color: tokens.inkMuted),
           ),
           const SizedBox(height: AsodyaSpacing.md),
@@ -418,7 +466,7 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
             Text(
               status == ReleaseLookupStatus.error
                   ? 'Could not reach the release catalog right now. Try refreshing in a moment.'
-                  : 'Waiting for published ${downloadPlatformTitle(platform)} artifact via api.asodya.com.',
+                  : 'Waiting for published $deviceTitle artifact via api.asodya.com.',
               style: textTheme.bodyMedium?.copyWith(color: tokens.inkMuted),
             ),
           if (command != null) ...<Widget>[
@@ -435,23 +483,19 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
             runSpacing: AsodyaSpacing.sm,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              AsodyaButton(
-                key: TasksDownloadsView.platformDownloadKey(platform),
-                label: available
-                    ? 'Download ${asset.filename}'
-                    : _defaultDownloadLabel(platform),
-                size: AsodyaButtonSize.medium,
-                variant: available
-                    ? AsodyaButtonVariant.primary
-                    : AsodyaButtonVariant.secondary,
-                leading: const AsodyaIcon(AsodyaIcons.download, size: 16),
-                onPressed: available
-                    ? () => widget.onOpenUri(effectiveDownloadUri)
-                    : null,
-              ),
-              if (platform == DownloadPlatform.ios)
+              if (_isPrimaryPlatformDevice(device))
+                KeyedSubtree(
+                  key: TasksDownloadsView.platformDownloadKey(platform),
+                  child: downloadButton,
+                )
+              else
+                downloadButton,
+              if (device == DownloadDevice.iphone ||
+                  device == DownloadDevice.ipad)
                 AsodyaButton(
-                  key: TasksDownloadsView.iosGuideButtonKey,
+                  key: device == DownloadDevice.iphone
+                      ? TasksDownloadsView.iosGuideButtonKey
+                      : TasksDownloadsView.ipadGuideButtonKey,
                   label: 'How to install (.ipa)',
                   size: AsodyaButtonSize.small,
                   variant: AsodyaButtonVariant.ghost,
@@ -463,7 +507,7 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
           Divider(height: 1, color: tokens.border),
           const SizedBox(height: AsodyaSpacing.md),
           Text(
-            'Install Steps',
+            copy.installStepsLabel,
             style: textTheme.labelLarge?.copyWith(
               color: tokens.inkPrimary,
               fontWeight: FontWeight.w700,
@@ -481,46 +525,105 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
         ],
       ),
     );
+
+    return AsodyaCard(
+      key: _isPrimaryPlatformDevice(device)
+          ? TasksDownloadsView.platformCardKey(platform)
+          : null,
+      maxWidth: null,
+      padding: const EdgeInsets.all(AsodyaSpacing.lg),
+      child: cardBody,
+    );
   }
 
-  String _defaultDownloadLabel(DownloadPlatform platform) {
-    switch (platform) {
-      case DownloadPlatform.linux:
-        return 'Download Linux (.tar.gz)';
-      case DownloadPlatform.macos:
-        return 'Download macOS (.dmg)';
-      case DownloadPlatform.android:
-        return 'Download Android (.apk)';
-      case DownloadPlatform.ios:
-        return 'Download iOS (.ipa)';
+  String _deviceTitle(TasksStrings copy, DownloadDevice device) {
+    switch (device) {
+      case DownloadDevice.linux:
+        return copy.deviceLinuxTitle;
+      case DownloadDevice.macos:
+        return copy.deviceMacosTitle;
+      case DownloadDevice.iphone:
+        return copy.deviceIphoneTitle;
+      case DownloadDevice.ipad:
+        return copy.deviceIpadTitle;
+      case DownloadDevice.androidPhone:
+        return copy.deviceAndroidPhoneTitle;
+      case DownloadDevice.androidTablet:
+        return copy.deviceAndroidTabletTitle;
     }
   }
 
-  List<String> _installSteps(DownloadPlatform platform) {
-    switch (platform) {
-      case DownloadPlatform.linux:
+  String _deviceHint(TasksStrings copy, DownloadDevice device) {
+    switch (device) {
+      case DownloadDevice.linux:
+        return copy.deviceLinuxHint;
+      case DownloadDevice.macos:
+        return copy.deviceMacosHint;
+      case DownloadDevice.iphone:
+        return copy.deviceIphoneHint;
+      case DownloadDevice.ipad:
+        return copy.deviceIpadHint;
+      case DownloadDevice.androidPhone:
+        return copy.deviceAndroidPhoneHint;
+      case DownloadDevice.androidTablet:
+        return copy.deviceAndroidTabletHint;
+    }
+  }
+
+  String _defaultDownloadLabel(DownloadDevice device) {
+    switch (device) {
+      case DownloadDevice.linux:
+        return 'Download Linux (.tar.gz)';
+      case DownloadDevice.macos:
+        return 'Download macOS (.dmg)';
+      case DownloadDevice.iphone:
+        return 'Download iPhone (.ipa)';
+      case DownloadDevice.ipad:
+        return 'Download iPad (.ipa)';
+      case DownloadDevice.androidPhone:
+        return 'Download Android Phone (.apk)';
+      case DownloadDevice.androidTablet:
+        return 'Download Android Tablet (.apk)';
+    }
+  }
+
+  List<String> _installSteps(DownloadDevice device) {
+    switch (device) {
+      case DownloadDevice.linux:
         return const <String>[
           'Copy and run the terminal command above or download the .tar.gz archive.',
           'Extract the bundle directory and add tasks to your desktop launcher or PATH.',
           'Verify the extracted binary checksum against the published SHA-256 above.',
         ];
-      case DownloadPlatform.macos:
+      case DownloadDevice.macos:
         return const <String>[
-          'Download the .dmg disk image from api.asodya.com and verify its SHA-256.',
+          'Download the universal .dmg disk image (macOS 12 Monterey or newer) from api.asodya.com and verify its SHA-256.',
           'Open the disk image and drag Tasks.app into Applications.',
           'For development builds without notarization, Control-click Tasks.app and choose Open once.',
         ];
-      case DownloadPlatform.ios:
+      case DownloadDevice.iphone:
         return const <String>[
           'Download the unsigned manual .ipa package from api.asodya.com.',
-          'Sign it with your Apple Developer identity or sideloading tool before installing.',
-          'Trust the developer certificate on iPhone or iPad under Settings > General > VPN & Device Management.',
+          'Sign it with your Apple Developer identity or sideloading tool before installing on iPhone.',
+          'Trust the developer certificate on iPhone under Settings > General > VPN & Device Management.',
         ];
-      case DownloadPlatform.android:
+      case DownloadDevice.ipad:
         return const <String>[
-          'Download the signed .apk installer from api.asodya.com.',
+          'Download the unsigned manual .ipa package for iPadOS from api.asodya.com.',
+          'Sign it with your Apple Developer identity or sideloading tool before installing on iPad.',
+          'Trust the developer certificate on iPad under Settings > General > VPN & Device Management.',
+        ];
+      case DownloadDevice.androidPhone:
+        return const <String>[
+          'Download the signed .apk installer for Android phones from api.asodya.com.',
           'Confirm the SHA-256 checksum matches the hash displayed on this card.',
-          'Open the APK on your Android device and allow installs from your browser or file manager.',
+          'Open the APK on your Android phone and allow installs from your browser or file manager.',
+        ];
+      case DownloadDevice.androidTablet:
+        return const <String>[
+          'Download the signed .apk installer for Android tablets from api.asodya.com.',
+          'Confirm the SHA-256 checksum matches the hash displayed on this card.',
+          'Open the APK on your Android tablet and allow installs from your browser or file manager.',
         ];
     }
   }
@@ -603,15 +706,17 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
     );
   }
 
-  AsodyaIconData _platformIcon(DownloadPlatform platform) {
-    switch (platform) {
-      case DownloadPlatform.linux:
+  AsodyaIconData _deviceIcon(DownloadDevice device) {
+    switch (device) {
+      case DownloadDevice.linux:
         return AsodyaIcons.terminal;
-      case DownloadPlatform.macos:
+      case DownloadDevice.macos:
         return AsodyaIcons.deviceLaptop;
-      case DownloadPlatform.android:
+      case DownloadDevice.iphone:
+      case DownloadDevice.androidPhone:
         return AsodyaIcons.deviceMobile;
-      case DownloadPlatform.ios:
+      case DownloadDevice.ipad:
+      case DownloadDevice.androidTablet:
         return AsodyaIcons.deviceTablet;
     }
   }

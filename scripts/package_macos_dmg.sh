@@ -13,6 +13,7 @@ plist="$app/Contents/Info.plist"
 [[ "$(plutil -extract CFBundleExecutable raw "$plist")" == Tasks ]]
 codesign --verify --deep --strict "$app"
 
+mkdir -p "$(dirname "$output")"
 stage="$(mktemp -d "$(dirname "$output")/.tasks-image.XXXXXXXX")"
 mount="$stage/mounted"
 attached=false

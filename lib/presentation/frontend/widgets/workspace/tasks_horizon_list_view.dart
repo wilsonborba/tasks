@@ -23,6 +23,7 @@ class TasksHorizonListView extends StatefulWidget {
     required this.workspaceId,
     required this.tasksController,
     required this.onInspectTask,
+    this.filterWorkspaceId,
     this.planningController,
     this.searchQuery = '',
   });
@@ -39,6 +40,7 @@ class TasksHorizonListView extends StatefulWidget {
       ValueKey<String>('tasks_smart_view_${view.value}');
 
   final String workspaceId;
+  final String? filterWorkspaceId;
   final TasksController tasksController;
   final PlanningController? planningController;
   final String searchQuery;
@@ -66,6 +68,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
   ];
 
   static const List<SmartView> _primarySmartViews = <SmartView>[
+    SmartView.all,
     SmartView.myDay,
     SmartView.important,
     SmartView.planned,
@@ -144,7 +147,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
     setState(() => _expandedSubtasks.add(task.id));
     await widget.tasksController.loadSubtasks(
       task.id,
-      workspaceId: widget.workspaceId,
+      workspaceId: widget.filterWorkspaceId,
     );
   }
 
@@ -227,12 +230,12 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                           if (activeHorizon != null) {
                             ctrl.loadHorizonView(
                               activeHorizon,
-                              workspaceId: widget.workspaceId,
+                              workspaceId: widget.filterWorkspaceId,
                             );
                           } else {
                             ctrl.loadSmartView(
                               ctrl.activeSmartView,
-                              workspaceId: widget.workspaceId,
+                              workspaceId: widget.filterWorkspaceId,
                             );
                           }
                         },
@@ -266,7 +269,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                             maxWidth: null,
                             onTap: () => ctrl.loadSmartView(
                               SmartView.important,
-                              workspaceId: widget.workspaceId,
+                              workspaceId: widget.filterWorkspaceId,
                             ),
                           ),
                           AsodyaMetricTile(
@@ -319,7 +322,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                               : AsodyaButtonVariant.secondary,
                           onPressed: () => ctrl.loadHorizonView(
                             h,
-                            workspaceId: widget.workspaceId,
+                            workspaceId: widget.filterWorkspaceId,
                           ),
                         ),
                     ],
@@ -343,7 +346,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                               : null,
                           onTap: () => ctrl.loadSmartView(
                             sv,
-                            workspaceId: widget.workspaceId,
+                            workspaceId: widget.filterWorkspaceId,
                             referenceDate: DateTime.now().toUtc(),
                           ),
                         ),
@@ -452,12 +455,12 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                         } else if (activeHorizon != null) {
                           ctrl.loadHorizonView(
                             activeHorizon,
-                            workspaceId: widget.workspaceId,
+                            workspaceId: widget.filterWorkspaceId,
                           );
                         } else {
                           ctrl.loadSmartView(
                             ctrl.activeSmartView,
-                            workspaceId: widget.workspaceId,
+                            workspaceId: widget.filterWorkspaceId,
                           );
                         }
                       },
