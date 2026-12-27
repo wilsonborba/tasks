@@ -1,6 +1,21 @@
 # Changelog
 
 
+## v1.3.0 - 2026-12-27
+
+
+### Bug Fixes
+
+- Rebuild Tasks landing and overview in airy editorial layout
+
+
+### Chores
+
+- Back-merge v1.2.0 into development
+
+- Back-merge v1.2.0 into feature/main
+
+
 ## v1.2.0 - 2026-12-27
 
 
