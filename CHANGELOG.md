@@ -1,6 +1,14 @@
 # Changelog
 
 
+## v1.4.1 - 2026-12-27
+
+
+### Bug Fixes
+
+- Rename iOS manual release artifact in Apple CI workflow to `tasks-ios-universal-manual.ipa`
+
+
 ## v1.4.0 - 2026-12-27
 
 
