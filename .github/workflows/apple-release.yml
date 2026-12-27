@@ -7,6 +7,15 @@ on:
         description: Optional existing GitHub release tag to attach built binaries
         required: false
         type: string
+      apple_runner:
+        description: Hosted macOS runner family
+        required: false
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-14
+          - macos-15
+        default: macos-15-intel
   release:
     types: [published]
 
@@ -19,7 +28,7 @@ concurrency:
 
 jobs:
   build-apple:
-    runs-on: macos-15
+    runs-on: ${{ inputs.apple_runner || 'macos-15-intel' }}
     timeout-minutes: 60
     env:
       PUB_CACHE: ${{ github.workspace }}/.cache/pub
@@ -39,6 +48,9 @@ jobs:
           test "$(git -C .cache/flutter rev-parse HEAD)" = ff37bef603469fb030f2b72995ab929ccfc227f0
           echo "$GITHUB_WORKSPACE/.cache/flutter/bin" >> "$GITHUB_PATH"
           .cache/flutter/bin/flutter config --no-analytics
+          .cache/flutter/bin/flutter precache --ios --macos
+          xcodebuild -version
+          uname -m
 
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile

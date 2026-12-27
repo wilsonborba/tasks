@@ -46,9 +46,9 @@ class TasksHomeView extends StatelessWidget {
       ValueKey<String>('tasks_home_feature_ai_share');
 
   static const String lightHeroSceneAsset =
-      'lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_light.jpg';
+      'lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_light.webp';
   static const String darkHeroSceneAsset =
-      'lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_dark.jpg';
+      'lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_dark.webp';
 
   static Key kineticStageKey(int index) =>
       ValueKey<String>('tasks_home_kinetic_stage_$index');
