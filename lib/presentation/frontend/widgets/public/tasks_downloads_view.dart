@@ -5,6 +5,7 @@ library;
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/i18n/tasks_strings.dart';
 import '../../../../core/settings.dart';
 import '../../../../domain/models/auth_models.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
@@ -21,6 +22,7 @@ class TasksDownloadsView extends StatefulWidget {
     required this.onOpenUri,
     required this.onNavigateRoute,
     this.platformFilter,
+    this.strings,
   });
 
   static const Key refreshButtonKey =
@@ -41,6 +43,7 @@ class TasksDownloadsView extends StatefulWidget {
   final ValueChanged<Uri> onOpenUri;
   final ValueChanged<String> onNavigateRoute;
   final DownloadPlatform? platformFilter;
+  final TasksStrings? strings;
 
   @override
   State<TasksDownloadsView> createState() => _TasksDownloadsViewState();
@@ -61,6 +64,7 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
   Widget build(BuildContext context) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
     final TextTheme textTheme = Theme.of(context).textTheme;
+    final TasksStrings copy = widget.strings ?? TasksStrings.forCode('en');
 
     return ListenableBuilder(
       listenable: widget.authController,
@@ -78,17 +82,15 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
           children: <Widget>[
             TasksSectionHeader(
               eyebrow: 'Direct Distribution',
-              title: 'Download Tasks for Every Device',
-              subtitle:
-                  'Install native builds for Linux (x86_64), macOS, iOS and iPadOS, and Android. '
-                  'All downloads and checksums resolve through api.asodya.com.',
+              title: copy.downloadsTitle,
+              subtitle: copy.downloadsSubtitle,
               trailing: Wrap(
                 spacing: AsodyaSpacing.sm,
                 runSpacing: AsodyaSpacing.sm,
                 children: <Widget>[
                   AsodyaButton(
                     key: TasksDownloadsView.refreshButtonKey,
-                    label: 'Refresh',
+                    label: copy.refreshLabel,
                     size: AsodyaButtonSize.small,
                     variant: AsodyaButtonVariant.secondary,
                     loading: loading,
@@ -116,7 +118,7 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
               runSpacing: AsodyaSpacing.xs,
               children: <Widget>[
                 AsodyaButton(
-                  label: 'All Platforms',
+                  label: copy.allPlatformsLabel,
                   size: AsodyaButtonSize.small,
                   variant: widget.platformFilter == null
                       ? AsodyaButtonVariant.primary
@@ -191,7 +193,7 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        'Build from Source',
+                        copy.buildFromSourceTitle,
                         style: textTheme.titleMedium?.copyWith(
                           color: tokens.inkPrimary,
                           fontWeight: FontWeight.w700,
@@ -199,7 +201,7 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
                       ),
                       const SizedBox(height: AsodyaSpacing.xs),
                       Text(
-                        'Tasks source code is public. Clone the repository and build locally with Flutter.',
+                        copy.buildFromSourceBody,
                         style: textTheme.bodySmall?.copyWith(
                           color: tokens.inkMuted,
                         ),
@@ -220,7 +222,7 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        'Updates and Verification',
+                        copy.downloadsUpdatesTitle,
                         style: textTheme.titleMedium?.copyWith(
                           color: tokens.inkPrimary,
                           fontWeight: FontWeight.w700,
@@ -228,8 +230,7 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
                       ),
                       const SizedBox(height: AsodyaSpacing.xs),
                       Text(
-                        'Re-run the Linux installer or download the latest release archive here whenever a new version ships. '
-                        'Your workspaces and tasks remain synced in PostgreSQL and CouchDB.',
+                        copy.downloadsUpdatesBody,
                         style: textTheme.bodySmall?.copyWith(
                           color: tokens.inkMuted,
                         ),

@@ -31,6 +31,10 @@ class TasksRoute {
     this.platformFilter,
     this.syncToken,
     this.publicShareToken,
+    this.focusedTaskId,
+    this.focusedDraftId,
+    this.opensDrafts = false,
+    this.signedOutUsesLanding = false,
   });
 
   factory TasksRoute.parse(String raw) {
@@ -95,11 +99,79 @@ class TasksRoute {
           );
         }
         return const TasksRoute(kind: TasksRouteKind.home, rawPath: '/');
+      case 'tasks':
+        final String? taskId = segments.length >= 2
+            ? _nonEmpty(Uri.decodeComponent(segments[1]).trim())
+            : _firstNonEmptyParam(uri, const <String>['task', 'task_id']);
+        return TasksRoute(
+          kind: TasksRouteKind.workspace,
+          rawPath: taskId == null
+              ? '/tasks'
+              : '/tasks/${Uri.encodeComponent(taskId)}',
+          focusedTaskId: taskId,
+          signedOutUsesLanding: true,
+        );
+      case 'v1':
+        if (segments.length >= 3 && segments[1].toLowerCase() == 'tasks') {
+          final String? taskId =
+              _nonEmpty(Uri.decodeComponent(segments[2]).trim());
+          return TasksRoute(
+            kind: TasksRouteKind.workspace,
+            rawPath: taskId == null
+                ? '/tasks'
+                : '/tasks/${Uri.encodeComponent(taskId)}',
+            focusedTaskId: taskId,
+            signedOutUsesLanding: true,
+          );
+        }
+        return const TasksRoute(kind: TasksRouteKind.home, rawPath: '/');
+      case 'drafts':
+        final String? draftId = segments.length >= 2
+            ? _nonEmpty(Uri.decodeComponent(segments[1]).trim())
+            : _firstNonEmptyParam(uri, const <String>['draft', 'draft_id']);
+        return TasksRoute(
+          kind: TasksRouteKind.workspace,
+          rawPath: draftId == null
+              ? '/drafts'
+              : '/drafts/${Uri.encodeComponent(draftId)}',
+          focusedDraftId: draftId,
+          opensDrafts: true,
+          signedOutUsesLanding: true,
+        );
       case 'workspace':
       case 'app':
-        return const TasksRoute(
+        final String? pathTaskId =
+            segments.length >= 3 && segments[1].toLowerCase() == 'tasks'
+                ? _nonEmpty(Uri.decodeComponent(segments[2]).trim())
+                : null;
+        final String? queryTaskId =
+            _firstNonEmptyParam(uri, const <String>['task', 'task_id']);
+        final String? resolvedTaskId = pathTaskId ?? queryTaskId;
+
+        final String? pathDraftId =
+            segments.length >= 3 && segments[1].toLowerCase() == 'drafts'
+                ? _nonEmpty(Uri.decodeComponent(segments[2]).trim())
+                : null;
+        final String? queryDraftId =
+            _firstNonEmptyParam(uri, const <String>['draft', 'draft_id']);
+        final String? resolvedDraftId = pathDraftId ?? queryDraftId;
+        final bool wantsDrafts =
+            resolvedDraftId != null ||
+            (segments.length >= 2 && segments[1].toLowerCase() == 'drafts');
+
+        String rawPath = '/workspace';
+        if (resolvedTaskId != null) {
+          rawPath = '/workspace?task=${Uri.encodeQueryComponent(resolvedTaskId)}';
+        } else if (resolvedDraftId != null) {
+          rawPath =
+              '/workspace?draft=${Uri.encodeQueryComponent(resolvedDraftId)}';
+        }
+        return TasksRoute(
           kind: TasksRouteKind.workspace,
-          rawPath: '/workspace',
+          rawPath: rawPath,
+          focusedTaskId: resolvedTaskId,
+          focusedDraftId: resolvedDraftId,
+          opensDrafts: wantsDrafts,
         );
       default:
         return const TasksRoute(kind: TasksRouteKind.home, rawPath: '/');
@@ -112,6 +184,10 @@ class TasksRoute {
   final DownloadPlatform? platformFilter;
   final String? syncToken;
   final String? publicShareToken;
+  final String? focusedTaskId;
+  final String? focusedDraftId;
+  final bool opensDrafts;
+  final bool signedOutUsesLanding;
 
   AsodyaPublicNavDestination get publicNavDestination {
     switch (kind) {
@@ -129,6 +205,24 @@ class TasksRoute {
       case TasksRouteKind.workspace:
         return AsodyaPublicNavDestination.home;
     }
+  }
+
+  static String? _nonEmpty(String? raw) {
+    if (raw == null) {
+      return null;
+    }
+    final String trimmed = raw.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static String? _firstNonEmptyParam(Uri uri, List<String> keys) {
+    for (final String key in keys) {
+      final String? value = _nonEmpty(uri.queryParameters[key]);
+      if (value != null) {
+        return value;
+      }
+    }
+    return null;
   }
 
   static DownloadPlatform? _parseDownloadPlatform(String raw) {
@@ -194,7 +288,8 @@ class AppRouterController extends ChangeNotifier {
   }
 
   /// Navigates to an in-app route path (for example `/overview`, `/downloads`,
-  /// `/workspace`, `/public/tasks/abc123`) and synchronizes browser history on web.
+  /// `/workspace`, `/tasks/task-123`, `/public/tasks/abc123`) and synchronizes
+  /// browser history on web.
   void navigateTo(String path, {bool updateBrowserHistory = true}) {
     final TasksRoute next = TasksRoute.parse(path);
     _route = next;

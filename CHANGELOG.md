@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v1.5.0 - 2026-12-27
+
+
+### Features
+
+- Upgrade `asodya_ui` to v0.6.0 with unified mobile, tablet, and desktop chrome matrix
+- Add EN, PT, and TH language selection and localized copy across public and workspace views
+- Add deep-link routing for `/tasks/<task_id>`, `/drafts/<draft_id>`, and `/workspace?task=<task_id>`
+- Enter workspace automatically on `/` when a valid session is active
+
+### Bug Fixes
+
+- Preserve `/sync?auth_exchange_token=...` and deep links across Flutter Web startup via `Uri.base` and `onGenerateRoute`
+- Replace technical storage jargon on `/downloads` with plain user-facing copy
+
+
 ## v1.4.2 - 2026-12-27
 
 
