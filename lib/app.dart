@@ -218,6 +218,7 @@ class TasksApp extends StatefulWidget {
     this.autoCheckSession = true,
     this.initialConsentAccepted = false,
     this.avatarImageProviderOverride,
+    this.desktopUpdater,
   });
 
   final TasksAppContainer container;
@@ -231,6 +232,7 @@ class TasksApp extends StatefulWidget {
   final bool autoCheckSession;
   final bool initialConsentAccepted;
   final ImageProvider? avatarImageProviderOverride;
+  final AsodyaDesktopUpdater? desktopUpdater;
 
   @override
   State<TasksApp> createState() => _TasksAppState();
@@ -332,6 +334,7 @@ class _TasksAppState extends State<TasksApp> {
               autoCheckSession: widget.autoCheckSession,
               initialConsentAccepted: widget.initialConsentAccepted,
               avatarImageProviderOverride: widget.avatarImageProviderOverride,
+              desktopUpdater: widget.desktopUpdater,
             );
           },
         );

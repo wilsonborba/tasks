@@ -40,6 +40,7 @@ class TasksWorkspaceView extends StatefulWidget {
     required this.onNavigateRoute,
     required this.onSignOut,
     this.avatarImageProviderOverride,
+    this.desktopUpdater,
     this.isWebOverride,
     this.targetPlatformOverride,
     this.initialTaskId,
@@ -72,6 +73,7 @@ class TasksWorkspaceView extends StatefulWidget {
   final ValueChanged<String> onNavigateRoute;
   final VoidCallback onSignOut;
   final ImageProvider? avatarImageProviderOverride;
+  final AsodyaDesktopUpdater? desktopUpdater;
   final bool? isWebOverride;
   final TargetPlatform? targetPlatformOverride;
   final String? initialTaskId;
@@ -480,12 +482,14 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
   ) {
     return showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (BuildContext dialogContext) => _TasksUpdateDialog(
         platform: platform,
         settings: widget.settings,
         versionInfo: widget.versionInfo,
         authController: widget.authController,
         strings: copy,
+        desktopUpdater: widget.desktopUpdater ?? AsodyaDesktopUpdater(),
         onOpenUri: widget.onOpenUri,
       ),
     );
@@ -900,6 +904,7 @@ class _TasksUpdateDialog extends StatefulWidget {
     required this.versionInfo,
     required this.authController,
     required this.strings,
+    required this.desktopUpdater,
     required this.onOpenUri,
   });
 
@@ -908,6 +913,7 @@ class _TasksUpdateDialog extends StatefulWidget {
   final AppVersionInfo versionInfo;
   final AuthStateController authController;
   final TasksStrings strings;
+  final AsodyaDesktopUpdater desktopUpdater;
   final ValueChanged<Uri> onOpenUri;
 
   @override
@@ -915,7 +921,18 @@ class _TasksUpdateDialog extends StatefulWidget {
 }
 
 class _TasksUpdateDialogState extends State<_TasksUpdateDialog> {
+  static const AsodyaDesktopUpdateConfig _updateConfig =
+      AsodyaDesktopUpdateConfig(
+        appSlug: 'tasks',
+        linuxExecutableName: 'tasks',
+        macosBundleId: 'com.asodya.tasks',
+        macosAppBundleName: 'Tasks.app',
+      );
+
   bool _checking = true;
+  bool _installing = false;
+  AsodyaDesktopUpdateProgress? _progress;
+  String? _installError;
   PlatformReleaseLookup? _lookup;
 
   @override
@@ -925,7 +942,10 @@ class _TasksUpdateDialogState extends State<_TasksUpdateDialog> {
   }
 
   Future<void> _check() async {
-    setState(() => _checking = true);
+    setState(() {
+      _checking = true;
+      _installError = null;
+    });
     final PlatformReleaseLookup result =
         await widget.authController.checkDesktopUpdate(widget.platform);
     if (mounted) {
@@ -933,6 +953,87 @@ class _TasksUpdateDialogState extends State<_TasksUpdateDialog> {
         _lookup = result;
         _checking = false;
       });
+    }
+  }
+
+  String _stageLabel(AsodyaDesktopUpdateProgress p) {
+    switch (p.stage) {
+      case AsodyaDesktopUpdateStage.downloading:
+        if (p.totalBytes != null && p.totalBytes! > 0) {
+          final String rx = (p.receivedBytes / (1024 * 1024)).toStringAsFixed(1);
+          final String tot = (p.totalBytes! / (1024 * 1024)).toStringAsFixed(1);
+          return 'Downloading update ($rx / $tot MB)...';
+        }
+        return 'Downloading update...';
+      case AsodyaDesktopUpdateStage.verifying:
+        return 'Verifying SHA-256 checksum...';
+      case AsodyaDesktopUpdateStage.extracting:
+        return 'Extracting verified package...';
+      case AsodyaDesktopUpdateStage.installing:
+        return 'Installing update...';
+      case AsodyaDesktopUpdateStage.restarting:
+        return 'Restarting Tasks...';
+    }
+  }
+
+  Future<void> _applyUpdate(ReleaseAssetMetadata asset) async {
+    final AsodyaDesktopPlatform targetPlatform =
+        widget.platform == DownloadPlatform.macos
+            ? AsodyaDesktopPlatform.macos
+            : AsodyaDesktopPlatform.linux;
+    final String? sha = asset.sha256?.trim().toLowerCase();
+    final int sizeBytes = asset.sizeBytes;
+
+    if (!widget.desktopUpdater.supported ||
+        sha == null ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha) ||
+        sizeBytes <= 0) {
+      widget.onOpenUri(asset.downloadUrl);
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
+
+    setState(() {
+      _installing = true;
+      _installError = null;
+      _progress = const AsodyaDesktopUpdateProgress(
+        AsodyaDesktopUpdateStage.downloading,
+      );
+    });
+    try {
+      final AsodyaDesktopInstallOutcome outcome = await widget.desktopUpdater
+          .installAndRestart(
+            config: _updateConfig,
+            release: AsodyaDesktopRelease(
+              platform: targetPlatform,
+              version: asset.version,
+              filename: asset.filename,
+              downloadUrl: asset.downloadUrl,
+              sha256: sha,
+              sizeBytes: sizeBytes,
+            ),
+            onProgress: (AsodyaDesktopUpdateProgress p) {
+              if (mounted) {
+                setState(() => _progress = p);
+              }
+            },
+          );
+      if (mounted &&
+          outcome ==
+              AsodyaDesktopInstallOutcome.openedVerifiedInstallerFallback) {
+        Navigator.of(context).pop();
+      } else if (mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (err) {
+      if (mounted) {
+        setState(() {
+          _installing = false;
+          _installError = 'Could not complete in-place update. You can retry or download the installer directly.';
+        });
+      }
     }
   }
 
@@ -950,129 +1051,158 @@ class _TasksUpdateDialogState extends State<_TasksUpdateDialog> {
           latestVersion: asset.version,
         );
 
-    return AlertDialog(
-      key: TasksWorkspaceView.updateDialogKey,
-      title: Text(copy.updateDialogTitle),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                copy.currentVersionLine(widget.versionInfo.version),
-                style: textTheme.bodyMedium?.copyWith(color: tokens.inkMuted),
-              ),
-              const SizedBox(height: AsodyaSpacing.md),
-              if (_checking)
-                Row(
-                  children: <Widget>[
-                    const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    const SizedBox(width: AsodyaSpacing.sm),
-                    Expanded(child: Text(copy.checkingForUpdatesLabel)),
-                  ],
-                )
-              else if (!available)
+    return PopScope(
+      canPop: !_installing,
+      child: AlertDialog(
+        key: TasksWorkspaceView.updateDialogKey,
+        title: Text(copy.updateDialogTitle),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
                 Text(
-                  copy.updateCheckFailedLabel,
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: tokens.semantic.warning.accent,
-                  ),
-                )
-              else if (hasNewer) ...<Widget>[
-                AsodyaBadge(
-                  label: copy.updateAvailableLabel(asset.version),
-                  tone: AsodyaBadgeTone.info,
+                  copy.currentVersionLine(widget.versionInfo.version),
+                  style: textTheme.bodyMedium?.copyWith(color: tokens.inkMuted),
                 ),
-                const SizedBox(height: AsodyaSpacing.sm),
-                Wrap(
-                  spacing: AsodyaSpacing.xs,
-                  runSpacing: AsodyaSpacing.xs,
-                  children: <Widget>[
-                    AsodyaBadge(
-                      label: asset.filename,
-                      tone: AsodyaBadgeTone.neutral,
+                const SizedBox(height: AsodyaSpacing.md),
+                if (_installing && _progress != null) ...<Widget>[
+                  Text(
+                    _stageLabel(_progress!),
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: tokens.inkPrimary,
+                      fontWeight: FontWeight.w600,
                     ),
-                    AsodyaBadge(
-                      label: formatByteSize(asset.sizeBytes),
-                      tone: AsodyaBadgeTone.neutral,
+                  ),
+                  const SizedBox(height: AsodyaSpacing.sm),
+                  LinearProgressIndicator(value: _progress!.fraction),
+                ] else if (_checking)
+                  Row(
+                    children: <Widget>[
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: AsodyaSpacing.sm),
+                      Expanded(child: Text(copy.checkingForUpdatesLabel)),
+                    ],
+                  )
+                else if (!available)
+                  Text(
+                    copy.updateCheckFailedLabel,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: tokens.semantic.warning.accent,
+                    ),
+                  )
+                else if (hasNewer) ...<Widget>[
+                  AsodyaBadge(
+                    label: copy.updateAvailableLabel(asset.version),
+                    tone: AsodyaBadgeTone.info,
+                  ),
+                  const SizedBox(height: AsodyaSpacing.sm),
+                  Wrap(
+                    spacing: AsodyaSpacing.xs,
+                    runSpacing: AsodyaSpacing.xs,
+                    children: <Widget>[
+                      AsodyaBadge(
+                        label: asset.filename,
+                        tone: AsodyaBadgeTone.neutral,
+                      ),
+                      AsodyaBadge(
+                        label: formatByteSize(asset.sizeBytes),
+                        tone: AsodyaBadgeTone.neutral,
+                      ),
+                    ],
+                  ),
+                  if (_installError != null) ...<Widget>[
+                    const SizedBox(height: AsodyaSpacing.sm),
+                    Text(
+                      _installError!,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: tokens.semantic.warning.accent,
+                      ),
                     ),
                   ],
-                ),
-                if (asset.sha256 != null &&
-                    asset.sha256!.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: AsodyaSpacing.md),
-                  CommandCopyBox(
-                    label: 'SHA-256 checksum',
-                    value: asset.sha256!,
-                    copyMessage: 'SHA-256 checksum copied.',
+                  if (asset.sha256 != null &&
+                      asset.sha256!.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: AsodyaSpacing.md),
+                    CommandCopyBox(
+                      label: 'SHA-256 checksum',
+                      value: asset.sha256!,
+                      copyMessage: 'SHA-256 checksum copied.',
+                    ),
+                  ],
+                  if (widget.platform == DownloadPlatform.linux) ...<Widget>[
+                    const SizedBox(height: AsodyaSpacing.md),
+                    CommandCopyBox(
+                      label: 'Terminal install command',
+                      value: asset.installCommand ??
+                          widget.settings.linuxInstallCommand,
+                      copyMessage: 'Linux install command copied.',
+                    ),
+                  ],
+                ] else ...<Widget>[
+                  AsodyaBadge(
+                    label: copy.updateUpToDateLabel,
+                    tone: AsodyaBadgeTone.success,
                   ),
-                ],
-                if (widget.platform == DownloadPlatform.linux) ...<Widget>[
-                  const SizedBox(height: AsodyaSpacing.md),
-                  CommandCopyBox(
-                    label: 'Terminal install command',
-                    value: asset.installCommand ??
-                        widget.settings.linuxInstallCommand,
-                    copyMessage: 'Linux install command copied.',
+                  const SizedBox(height: AsodyaSpacing.sm),
+                  Text(
+                    '${asset.filename} (v${asset.version})',
+                    style: textTheme.bodySmall?.copyWith(color: tokens.inkMuted),
                   ),
-                ],
-              ] else ...<Widget>[
-                AsodyaBadge(
-                  label: copy.updateUpToDateLabel,
-                  tone: AsodyaBadgeTone.success,
-                ),
-                const SizedBox(height: AsodyaSpacing.sm),
-                Text(
-                  '${asset.filename} (v${asset.version})',
-                  style: textTheme.bodySmall?.copyWith(color: tokens.inkMuted),
-                ),
-                if (asset.sha256 != null &&
-                    asset.sha256!.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: AsodyaSpacing.md),
-                  CommandCopyBox(
-                    label: 'SHA-256 checksum',
-                    value: asset.sha256!,
-                    copyMessage: 'SHA-256 checksum copied.',
-                  ),
+                  if (asset.sha256 != null &&
+                      asset.sha256!.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: AsodyaSpacing.md),
+                    CommandCopyBox(
+                      label: 'SHA-256 checksum',
+                      value: asset.sha256!,
+                      copyMessage: 'SHA-256 checksum copied.',
+                    ),
+                  ],
                 ],
               ],
-            ],
+            ),
           ),
         ),
-      ),
-      actions: <Widget>[
-        if (!_checking && !available)
+        actions: <Widget>[
+          if (!_installing && !_checking && !available)
+            AsodyaButton(
+              label: copy.retryLabel,
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.secondary,
+              onPressed: _check,
+            ),
+          if (!_installing && !_checking && hasNewer && _installError != null)
+            AsodyaButton(
+              label: 'Download manually',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.secondary,
+              onPressed: () {
+                widget.onOpenUri(asset.downloadUrl);
+                Navigator.of(context).pop();
+              },
+            ),
+          if (!_installing && !_checking && hasNewer)
+            AsodyaButton(
+              key: TasksWorkspaceView.updateDownloadButtonKey,
+              label: copy.updateNowLabel,
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.primary,
+              leading: const AsodyaIcon(AsodyaIcons.download, size: 14),
+              onPressed: () => _applyUpdate(asset),
+            ),
           AsodyaButton(
-            label: copy.retryLabel,
+            label: copy.closeLabel,
             size: AsodyaButtonSize.small,
             variant: AsodyaButtonVariant.secondary,
-            onPressed: _check,
+            onPressed: _installing ? null : () => Navigator.of(context).pop(),
           ),
-        if (!_checking && hasNewer)
-          AsodyaButton(
-            key: TasksWorkspaceView.updateDownloadButtonKey,
-            label: copy.updateNowLabel,
-            size: AsodyaButtonSize.small,
-            variant: AsodyaButtonVariant.primary,
-            leading: const AsodyaIcon(AsodyaIcons.download, size: 14),
-            onPressed: () {
-              widget.onOpenUri(asset.downloadUrl);
-              Navigator.of(context).pop();
-            },
-          ),
-        AsodyaButton(
-          label: copy.closeLabel,
-          size: AsodyaButtonSize.small,
-          variant: AsodyaButtonVariant.secondary,
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

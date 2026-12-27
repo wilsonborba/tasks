@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:tasks/app.dart';
 import 'package:tasks/core/api_envelope.dart';
 import 'package:tasks/core/settings.dart';
@@ -2668,8 +2669,13 @@ void main() {
         findsNothing,
       );
 
-      // 2. macOS Desktop displays Check for Updates in sidebarPreferencesExtra and reports newer update via api.asodya.com.
-      final List<Uri> opened = <Uri>[];
+      // 2. macOS Desktop displays Check for Updates in sidebarPreferencesExtra and runs verified in-place self-update via AsodyaDesktopUpdater.
+      AsodyaDesktopRelease? appliedRelease;
+      final _RecordingDesktopUpdater fakeUpdater = _RecordingDesktopUpdater(
+        onInstall: (AsodyaDesktopRelease rel) {
+          appliedRelease = rel;
+        },
+      );
       final TasksAppContainer macContainer = _buildContainer(
         authRepo: _StubAuthRepo(
           session: const AuthSessionUser(
@@ -2705,10 +2711,7 @@ void main() {
           platformOverride: TargetPlatform.macOS,
           initialConsentAccepted: true,
           avatarImageProviderOverride: MemoryImage(_transparentPng),
-          onOpenExternalUri: (Uri uri) async {
-            opened.add(uri);
-            return true;
-          },
+          desktopUpdater: fakeUpdater,
         ),
       );
       await tester.pumpAndSettle();
@@ -2731,12 +2734,13 @@ void main() {
       );
       await tester.tap(find.byKey(TasksWorkspaceView.updateDownloadButtonKey));
       await tester.pumpAndSettle();
+      expect(appliedRelease, isNotNull);
+      expect(appliedRelease!.platform, AsodyaDesktopPlatform.macos);
+      expect(appliedRelease!.version, '1.6.0');
       expect(
-        opened,
-        contains(
-          Uri.parse(
-            'https://api.asodya.com/apps/tasks/v1/downloads/macos/installer.dmg',
-          ),
+        appliedRelease!.downloadUrl,
+        Uri.parse(
+          'https://api.asodya.com/apps/tasks/v1/downloads/macos/installer.dmg',
         ),
       );
 
@@ -3134,4 +3138,57 @@ void main() {
       }
     });
   });
+}
+
+class _RecordingDesktopUpdater implements AsodyaDesktopUpdater {
+  _RecordingDesktopUpdater({required this.onInstall});
+
+  final void Function(AsodyaDesktopRelease release) onInstall;
+
+  @override
+  bool get supported => true;
+
+  @override
+  AsodyaDesktopPlatform? get currentPlatform => AsodyaDesktopPlatform.macos;
+
+  @override
+  Future<AsodyaDesktopUpdateCheck> checkForUpdate({
+    required AsodyaDesktopUpdateConfig config,
+    required String currentVersion,
+    http.Client? client,
+  }) async {
+    return AsodyaDesktopUpdateCheck(
+      currentVersion: currentVersion,
+      updateAvailable: false,
+    );
+  }
+
+  @override
+  Future<AsodyaDesktopInstallOutcome> installAndRestart({
+    required AsodyaDesktopUpdateConfig config,
+    required AsodyaDesktopRelease release,
+    AsodyaDesktopUpdateProgressCallback? onProgress,
+    http.Client? client,
+  }) async {
+    onProgress?.call(
+      const AsodyaDesktopUpdateProgress(
+        AsodyaDesktopUpdateStage.downloading,
+        receivedBytes: 100,
+        totalBytes: 100,
+      ),
+    );
+    onProgress?.call(
+      const AsodyaDesktopUpdateProgress(AsodyaDesktopUpdateStage.restarting),
+    );
+    onInstall(release);
+    return AsodyaDesktopInstallOutcome.restarted;
+  }
+
+  @override
+  Future<bool> migrateMacosSandboxDataIfNeeded({
+    required String macosBundleId,
+    required String appSupportSubdir,
+  }) async {
+    return false;
+  }
 }
