@@ -9,6 +9,7 @@ import '../../../../domain/models/schedule_models.dart';
 import '../../../../domain/services/recurrence_engine.dart';
 import '../../components/tasks_common_widgets.dart';
 import '../../handlers/tasks_ui_formatters.dart';
+import 'tasks_landing_visuals.dart';
 
 /// Progressive simplicity story for `tasks.asodya.com/overview`.
 class TasksOverviewView extends StatelessWidget {
@@ -123,6 +124,8 @@ class TasksOverviewView extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AsodyaSpacing.xl),
+        const HierarchyKanbanVisual(),
+        const SizedBox(height: AsodyaSpacing.xl),
         Wrap(
           spacing: AsodyaSpacing.lg,
           runSpacing: AsodyaSpacing.lg,
@@ -236,6 +239,8 @@ class TasksOverviewView extends StatelessWidget {
           subtitle:
               'Each layer is optional so simple tasks never carry unwanted overhead.',
         ),
+        const SizedBox(height: AsodyaSpacing.xl),
+        const ScheduleRolesGoalsVisual(),
         const SizedBox(height: AsodyaSpacing.xl),
         Wrap(
           spacing: AsodyaSpacing.lg,

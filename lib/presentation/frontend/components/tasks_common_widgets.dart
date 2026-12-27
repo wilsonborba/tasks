@@ -165,7 +165,9 @@ class CommandCopyBox extends StatelessWidget {
   }
 }
 
-/// Calm Fluent/Carbon task card with sharp `0px` left accent stripe (`AS3.RULE.02`).
+/// Annotations-pattern task card built on [AsodyaWorkspaceCard] with sharp `0px`
+/// left accent stripe (`AS3.RULE.02`), hover highlight, and completion/star
+/// quick actions.
 class TaskSummaryCard extends StatelessWidget {
   const TaskSummaryCard({
     super.key,
@@ -197,155 +199,116 @@ class TaskSummaryCard extends StatelessWidget {
     final TextTheme textTheme = Theme.of(context).textTheme;
     final Color stripeColor = taskStatusAccentColor(task.status, tokens);
 
-    return AsodyaCard(
-      maxWidth: null,
-      accentEdge: AsodyaAccentEdge.left,
-      accentColor: stripeColor,
-      borderColor: selected ? tokens.brandPurple : tokens.border,
-      elevated: selected,
-      padding: EdgeInsets.all(compact ? AsodyaSpacing.md : AsodyaSpacing.lg),
-      onTap: onTap,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          SizedBox(
-            width: 24,
-            height: 24,
-            child: Checkbox(
-              value: task.isCompleted,
-              activeColor: tokens.brandGreen,
-              checkColor: tokens.onBrandGreen,
-              side: BorderSide(color: tokens.border, width: 1.5),
-              onChanged: onToggleComplete == null
-                  ? null
-                  : (bool? _) => onToggleComplete!(),
-            ),
+    final Widget trailingActions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        SizedBox(
+          width: 24,
+          height: 24,
+          child: Checkbox(
+            value: task.isCompleted,
+            activeColor: tokens.brandGreen,
+            checkColor: tokens.onBrandGreen,
+            side: BorderSide(color: tokens.border, width: 1.5),
+            onChanged: onToggleComplete == null
+                ? null
+                : (bool? _) => onToggleComplete!(),
           ),
-          const SizedBox(width: AsodyaSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        if (onToggleSubtasks != null)
+          IconButton(
+            tooltip: subtasksExpanded ? 'Hide subtasks' : 'Show subtasks',
+            visualDensity: VisualDensity.compact,
+            onPressed: onToggleSubtasks,
+            icon: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    if (task.taskKey != null) ...<Widget>[
-                      Text(
-                        task.taskKey!,
-                        style: AsodyaTypography.monoStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.brandCyan,
-                        ),
-                      ),
-                      const SizedBox(width: AsodyaSpacing.sm),
-                    ],
-                    Expanded(
-                      child: AsodyaTruncatedText(
-                        task.title,
-                        style: textTheme.titleSmall?.copyWith(
-                          color: task.isCompleted
-                              ? tokens.inkMuted
-                              : tokens.inkPrimary,
-                          decoration: task.isCompleted
-                              ? TextDecoration.lineThrough
-                              : null,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
+                AsodyaIcon(
+                  subtasksExpanded
+                      ? AsodyaIcons.chevronDown
+                      : AsodyaIcons.chevronRight,
+                  size: 15,
+                  color: tokens.inkMuted,
                 ),
-                const SizedBox(height: AsodyaSpacing.sm),
-                Wrap(
-                  spacing: AsodyaSpacing.xs,
-                  runSpacing: AsodyaSpacing.xs,
-                  children: <Widget>[
-                    AsodyaBadge(
-                      label: taskStatusLabel(task.status),
-                      tone: taskStatusTone(task.status),
+                if (subtaskCount > 0) ...<Widget>[
+                  const SizedBox(width: 2),
+                  Text(
+                    '$subtaskCount',
+                    style: textTheme.labelSmall?.copyWith(
+                      color: tokens.inkMuted,
                     ),
-                    if (task.taskKind == TaskKind.workItem)
-                      const AsodyaBadge(
-                        label: 'Work Item',
-                        tone: AsodyaBadgeTone.neutral,
-                      ),
-                    if (task.priority > 0)
-                      AsodyaBadge(
-                        label: taskPriorityLabel(task.priority),
-                        tone: taskPriorityTone(task.priority),
-                      ),
-                    if (task.horizon != null)
-                      AsodyaBadge(
-                        label: task.horizonKey ?? taskHorizonLabel(task.horizon!),
-                        tone: AsodyaBadgeTone.info,
-                      ),
-                    if (task.dueDate != null || task.nextDueAt != null)
-                      AsodyaBadge(
-                        label: formatShortIsoDate(
-                          task.nextDueAt ?? task.dueDate,
-                        ),
-                        tone: AsodyaBadgeTone.neutral,
-                        leading: const AsodyaIcon(AsodyaIcons.calendar, size: 12),
-                      ),
-                    if (task.isPublic)
-                      const AsodyaBadge(
-                        label: 'Public',
-                        tone: AsodyaBadgeTone.warning,
-                        leading: AsodyaIcon(AsodyaIcons.globe, size: 12),
-                      ),
-                    if (task.ownerAppId != 'tasks')
-                      AsodyaBadge(
-                        label: task.ownerAppId,
-                        tone: AsodyaBadgeTone.neutral,
-                      ),
-                  ],
-                ),
+                  ),
+                ],
               ],
             ),
           ),
-          if (onToggleSubtasks != null)
-            IconButton(
-              tooltip: subtasksExpanded ? 'Hide subtasks' : 'Show subtasks',
-              visualDensity: VisualDensity.compact,
-              onPressed: onToggleSubtasks,
-              icon: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  AsodyaIcon(
-                    subtasksExpanded
-                        ? AsodyaIcons.chevronDown
-                        : AsodyaIcons.chevronRight,
-                    size: 15,
-                    color: tokens.inkMuted,
-                  ),
-                  if (subtaskCount > 0) ...<Widget>[
-                    const SizedBox(width: 2),
-                    Text(
-                      '$subtaskCount',
-                      style: textTheme.labelSmall?.copyWith(
-                        color: tokens.inkMuted,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+        if (onToggleImportant != null)
+          IconButton(
+            tooltip: task.isImportant
+                ? 'Remove from Important'
+                : 'Mark Important',
+            visualDensity: VisualDensity.compact,
+            onPressed: onToggleImportant,
+            icon: AsodyaIcon(
+              task.isImportant ? AsodyaIcons.starFilled : AsodyaIcons.star,
+              size: 16,
+              color: task.isImportant ? tokens.brandPurple : tokens.inkMuted,
             ),
-          if (onToggleImportant != null)
-            IconButton(
-              tooltip: task.isImportant
-                  ? 'Remove from Important'
-                  : 'Mark Important',
-              visualDensity: VisualDensity.compact,
-              onPressed: onToggleImportant,
-              icon: AsodyaIcon(
-                task.isImportant ? AsodyaIcons.starFilled : AsodyaIcons.star,
-                size: 16,
-                color: task.isImportant ? tokens.brandPurple : tokens.inkMuted,
-              ),
-            ),
-        ],
-      ),
+          ),
+      ],
+    );
+
+    final bool narrowViewport = MediaQuery.sizeOf(context).width < 380;
+    final AsodyaBadge statusPill = AsodyaBadge(
+      label: taskStatusLabel(task.status),
+      tone: taskStatusTone(task.status),
+    );
+
+    return AsodyaWorkspaceCard(
+      maxWidth: null,
+      title: task.title,
+      subtitle: task.taskKey,
+      selected: selected,
+      accentEdge: AsodyaAccentEdge.left,
+      accentColor: stripeColor,
+      onTap: onTap,
+      statusBadge: narrowViewport ? null : statusPill,
+      trailing: trailingActions,
+      metadata: <Widget>[
+        if (narrowViewport) statusPill,
+        if (task.taskKind == TaskKind.workItem)
+          const AsodyaBadge(
+            label: 'Work Item',
+            tone: AsodyaBadgeTone.neutral,
+          ),
+        if (task.priority > 0)
+          AsodyaBadge(
+            label: taskPriorityLabel(task.priority),
+            tone: taskPriorityTone(task.priority),
+          ),
+        if (task.horizon != null)
+          AsodyaBadge(
+            label: task.horizonKey ?? taskHorizonLabel(task.horizon!),
+            tone: AsodyaBadgeTone.info,
+          ),
+        if (task.dueDate != null || task.nextDueAt != null)
+          AsodyaBadge(
+            label: formatShortIsoDate(task.nextDueAt ?? task.dueDate),
+            tone: AsodyaBadgeTone.neutral,
+            leading: const AsodyaIcon(AsodyaIcons.calendar, size: 12),
+          ),
+        if (task.isPublic)
+          const AsodyaBadge(
+            label: 'Public',
+            tone: AsodyaBadgeTone.warning,
+            leading: AsodyaIcon(AsodyaIcons.globe, size: 12),
+          ),
+        if (task.ownerAppId != 'tasks')
+          AsodyaBadge(
+            label: task.ownerAppId,
+            tone: AsodyaBadgeTone.neutral,
+          ),
+      ],
     );
   }
 }

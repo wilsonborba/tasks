@@ -12,13 +12,19 @@ import '../../../../domain/services/tasks_state_controller.dart';
 import '../../components/tasks_common_widgets.dart';
 import '../../handlers/tasks_ui_formatters.dart';
 
-/// Main daily To-Do and planning horizons view inside `AsodyaWorkspaceShell`.
+/// Main daily To-Do and planning horizons view inside `AsodyaWorkspaceShell`
+/// upgraded to `AS3.DASHBOARD.v2` (`AsodyaWorkspaceHeader`, `AsodyaMetricStrip`,
+/// `AsodyaFilterBar`, `AsodyaWorkspaceCard`, and `AsodyaPaginationBar`).
+enum _HorizonStatusFilter { all, open, completed }
+
 class TasksHorizonListView extends StatefulWidget {
   const TasksHorizonListView({
     super.key,
     required this.workspaceId,
     required this.tasksController,
     required this.onInspectTask,
+    this.planningController,
+    this.searchQuery = '',
   });
 
   static const Key quickAddInputKey =
@@ -34,6 +40,8 @@ class TasksHorizonListView extends StatefulWidget {
 
   final String workspaceId;
   final TasksController tasksController;
+  final PlanningController? planningController;
+  final String searchQuery;
   final ValueChanged<TaskSummary> onInspectTask;
 
   @override
@@ -41,8 +49,12 @@ class TasksHorizonListView extends StatefulWidget {
 }
 
 class _TasksHorizonListViewState extends State<TasksHorizonListView> {
+  static const int _pageSize = 10;
+
   final TextEditingController _quickAddController = TextEditingController();
   final Set<String> _expandedSubtasks = <String>{};
+  _HorizonStatusFilter _statusFilter = _HorizonStatusFilter.all;
+  int _page = 0;
   bool _creating = false;
 
   static const List<TaskHorizon> _primaryHorizons = <TaskHorizon>[
@@ -65,6 +77,29 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
   void dispose() {
     _quickAddController.dispose();
     super.dispose();
+  }
+
+  List<TaskSummary> _applyFilters(List<TaskSummary> source) {
+    final String q = widget.searchQuery.trim().toLowerCase();
+    return source
+        .where((TaskSummary t) {
+          if (_statusFilter == _HorizonStatusFilter.open && t.isCompleted) {
+            return false;
+          }
+          if (_statusFilter == _HorizonStatusFilter.completed &&
+              !t.isCompleted) {
+            return false;
+          }
+          if (q.isNotEmpty) {
+            final String hay =
+                '${t.title} ${t.taskKey ?? ''} ${t.ownerAppId}'.toLowerCase();
+            if (!hay.contains(q)) {
+              return false;
+            }
+          }
+          return true;
+        })
+        .toList(growable: false);
   }
 
   Future<void> _submitQuickAdd() async {
@@ -119,7 +154,10 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return ListenableBuilder(
-      listenable: widget.tasksController,
+      listenable: Listenable.merge(<Listenable>[
+        widget.tasksController,
+        if (widget.planningController != null) widget.planningController!,
+      ]),
       builder: (BuildContext context, Widget? _) {
         final TasksController ctrl = widget.tasksController;
         final TaskHorizon? activeHorizon = ctrl.activeHorizon;
@@ -129,16 +167,144 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                 activeHorizon,
                 DateTime.now().toUtc(),
               );
+        final List<TaskSummary> allTasks = ctrl.tasks;
+        final List<TaskSummary> filtered = _applyFilters(allTasks);
+        final int totalPages =
+            filtered.isEmpty ? 1 : ((filtered.length - 1) ~/ _pageSize) + 1;
+        final int safePage = _page.clamp(0, totalPages - 1);
+        final int startIndex = safePage * _pageSize;
+        final int endIndex =
+            (startIndex + _pageSize) > filtered.length
+                ? filtered.length
+                : startIndex + _pageSize;
+        final List<TaskSummary> paged =
+            filtered.isEmpty
+                ? const <TaskSummary>[]
+                : filtered.sublist(startIndex, endIndex);
+
+        final int openCount =
+            allTasks.where((TaskSummary t) => !t.isCompleted).length;
+        final int completedCount = allTasks.length - openCount;
+        final int importantCount =
+            allTasks.where((TaskSummary t) => t.isImportant).length;
+        final int goalsCount = widget.planningController?.goals.length ?? 0;
+
+        final String headingTitle =
+            activeHorizon != null
+                ? '${taskHorizonLabel(activeHorizon)} Horizon'
+                : smartViewLabel(ctrl.activeSmartView);
+        final String headingSubtitle =
+            horizonRange != null
+                ? '${horizonRange.horizonKey}: ${formatUtcDateYmd(horizonRange.start)} to ${formatUtcDateYmd(horizonRange.end)}'
+                : 'Capture daily checklists fast or step cleanly into Horizons and Projects.';
+        final double viewportWidth = MediaQuery.sizeOf(context).width;
+        final bool isMobile = AsodyaSpacing.isMobile(viewportWidth);
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(AsodyaSpacing.lg),
+          padding: EdgeInsets.all(
+            isMobile ? AsodyaSpacing.md : AsodyaSpacing.lg,
+          ),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 880),
+              constraints: const BoxConstraints(maxWidth: 960),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  // Horizon & Smart View filters.
+                  AsodyaWorkspaceHeader(
+                    title: headingTitle,
+                    subtitle: isMobile ? null : headingSubtitle,
+                    countLabel: '${filtered.length} tasks',
+                    countTone: AsodyaBadgeTone.info,
+                    bottomSpacing:
+                        isMobile ? AsodyaSpacing.sm : AsodyaSpacing.md,
+                    actions: <Widget>[
+                      AsodyaButton(
+                        label: 'Refresh',
+                        size: AsodyaButtonSize.small,
+                        variant: AsodyaButtonVariant.secondary,
+                        leading: const AsodyaIcon(AsodyaIcons.refresh, size: 14),
+                        onPressed: () {
+                          if (activeHorizon != null) {
+                            ctrl.loadHorizonView(
+                              activeHorizon,
+                              workspaceId: widget.workspaceId,
+                            );
+                          } else {
+                            ctrl.loadSmartView(
+                              ctrl.activeSmartView,
+                              workspaceId: widget.workspaceId,
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+
+                  // Metric strip (compactBreakpoint 920 + width >= 920 icon guard).
+                  LayoutBuilder(
+                    builder: (BuildContext context, BoxConstraints box) {
+                      final bool showIcon = box.maxWidth >= 920;
+                      return AsodyaMetricStrip(
+                        compactBreakpoint: 920.0,
+                        tiles: <AsodyaMetricTile>[
+                          AsodyaMetricTile(
+                            label: 'Open',
+                            value: '$openCount',
+                            hint: 'Active items',
+                            icon: showIcon ? AsodyaIcons.target : null,
+                            accentEdge: AsodyaAccentEdge.left,
+                            accentColor: tokens.brandCyan,
+                            maxWidth: null,
+                            onTap: () => setState(() {
+                              _statusFilter = _HorizonStatusFilter.open;
+                              _page = 0;
+                            }),
+                          ),
+                          AsodyaMetricTile(
+                            label: 'Important',
+                            value: '$importantCount',
+                            hint: 'Starred priority',
+                            icon: showIcon ? AsodyaIcons.starFilled : null,
+                            accentEdge: AsodyaAccentEdge.left,
+                            accentColor: tokens.brandPurple,
+                            maxWidth: null,
+                            onTap: () => ctrl.loadSmartView(
+                              SmartView.important,
+                              workspaceId: widget.workspaceId,
+                            ),
+                          ),
+                          AsodyaMetricTile(
+                            label: 'Completed',
+                            value: '$completedCount',
+                            hint: 'Finished',
+                            icon: showIcon ? AsodyaIcons.checkCircle : null,
+                            accentEdge: AsodyaAccentEdge.left,
+                            accentColor: tokens.brandGreen,
+                            maxWidth: null,
+                            onTap: () => setState(() {
+                              _statusFilter = _HorizonStatusFilter.completed;
+                              _page = 0;
+                            }),
+                          ),
+                          AsodyaMetricTile(
+                            label: 'Goals',
+                            value: '$goalsCount',
+                            hint: 'Linked targets',
+                            icon: showIcon ? AsodyaIcons.target : null,
+                            accentEdge: AsodyaAccentEdge.left,
+                            accentColor: tokens.brandPurple,
+                            maxWidth: null,
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+
+                  SizedBox(
+                    height: isMobile ? AsodyaSpacing.sm : AsodyaSpacing.md,
+                  ),
+
+                  // Horizon & Smart View filters + Annotations status filter bar.
                   Text(
                     'Planning Horizons',
                     style: textTheme.labelMedium?.copyWith(
@@ -166,7 +332,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: AsodyaSpacing.md),
+                  const SizedBox(height: AsodyaSpacing.sm),
                   Wrap(
                     spacing: AsodyaSpacing.xs,
                     runSpacing: AsodyaSpacing.xs,
@@ -191,35 +357,44 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                         ),
                     ],
                   ),
-                  if (horizonRange != null) ...<Widget>[
-                    const SizedBox(height: AsodyaSpacing.md),
-                    Wrap(
-                      spacing: AsodyaSpacing.sm,
-                      runSpacing: AsodyaSpacing.xs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        AsodyaBadge(
-                          label: horizonRange.horizonKey,
-                          tone: AsodyaBadgeTone.info,
-                        ),
-                        Text(
-                          '${formatUtcDateYmd(horizonRange.start)} to ${formatUtcDateYmd(horizonRange.end)}',
-                          style: textTheme.bodySmall?.copyWith(
-                            color: tokens.inkMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                  const SizedBox(height: AsodyaSpacing.sm),
+                  AsodyaFilterBar<_HorizonStatusFilter>(
+                    options: <AsodyaFilterOption<_HorizonStatusFilter>>[
+                      AsodyaFilterOption<_HorizonStatusFilter>(
+                        value: _HorizonStatusFilter.all,
+                        label: 'All',
+                        count: allTasks.length,
+                      ),
+                      AsodyaFilterOption<_HorizonStatusFilter>(
+                        value: _HorizonStatusFilter.open,
+                        label: 'Open',
+                        count: openCount,
+                      ),
+                      AsodyaFilterOption<_HorizonStatusFilter>(
+                        value: _HorizonStatusFilter.completed,
+                        label: 'Completed',
+                        count: completedCount,
+                      ),
+                    ],
+                    selectedValue: _statusFilter,
+                    onSelected: (_HorizonStatusFilter next) => setState(() {
+                      _statusFilter = next;
+                      _page = 0;
+                    }),
+                  ),
 
-                  const SizedBox(height: AsodyaSpacing.lg),
+                  SizedBox(
+                    height: isMobile ? AsodyaSpacing.sm : AsodyaSpacing.lg,
+                  ),
 
                   // Quick-add bar (bounded intrinsic width).
                   AsodyaCard(
-                    maxWidth: 880,
+                    maxWidth: 960,
                     accentEdge: AsodyaAccentEdge.left,
                     accentColor: tokens.brandPurple,
-                    padding: const EdgeInsets.all(AsodyaSpacing.md),
+                    padding: EdgeInsets.all(
+                      isMobile ? AsodyaSpacing.sm : AsodyaSpacing.md,
+                    ),
                     child: Row(
                       children: <Widget>[
                         Expanded(
@@ -247,7 +422,9 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                     ),
                   ),
 
-                  const SizedBox(height: AsodyaSpacing.lg),
+                  SizedBox(
+                    height: isMobile ? AsodyaSpacing.sm : AsodyaSpacing.lg,
+                  ),
 
                   if (ctrl.errorMessage != null) ...<Widget>[
                     AsodyaBadge(
@@ -258,20 +435,31 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                     const SizedBox(height: AsodyaSpacing.md),
                   ],
 
-                  if (ctrl.isLoading && ctrl.tasks.isEmpty)
+                  if (ctrl.isLoading && allTasks.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: AsodyaSpacing.xxl),
                       child: Center(child: CircularProgressIndicator()),
                     )
-                  else if (ctrl.tasks.isEmpty)
+                  else if (filtered.isEmpty)
                     AsodyaEmptyState(
-                      state: AsodyaVisualState.emptyTasks,
-                      title: 'No tasks in this view yet',
-                      body:
-                          'Add your first task above or switch to another horizon filter.',
-                      primaryActionLabel: 'Refresh Tasks',
+                      state: allTasks.isNotEmpty
+                          ? AsodyaVisualState.emptySearch
+                          : AsodyaVisualState.emptyTasks,
+                      title: allTasks.isNotEmpty
+                          ? 'No matching tasks'
+                          : 'No tasks in this view yet',
+                      body: allTasks.isNotEmpty
+                          ? 'Clear your active status or search filters.'
+                          : 'Add your first task above or switch to another horizon filter.',
+                      primaryActionLabel:
+                          allTasks.isNotEmpty ? 'Reset Filter' : 'Refresh Tasks',
                       onPrimaryAction: () {
-                        if (activeHorizon != null) {
+                        if (allTasks.isNotEmpty) {
+                          setState(() {
+                            _statusFilter = _HorizonStatusFilter.all;
+                            _page = 0;
+                          });
+                        } else if (activeHorizon != null) {
                           ctrl.loadHorizonView(
                             activeHorizon,
                             workspaceId: widget.workspaceId,
@@ -285,7 +473,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                       },
                     )
                   else ...<Widget>[
-                    for (final TaskSummary task in ctrl.tasks) ...<Widget>[
+                    for (final TaskSummary task in paged) ...<Widget>[
                       TaskSummaryCard(
                         task: task,
                         selected: ctrl.selectedTask?.id == task.id,
@@ -318,7 +506,16 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                         ),
                       const SizedBox(height: AsodyaSpacing.sm),
                     ],
-                    if (ctrl.hasMore)
+                    const SizedBox(height: AsodyaSpacing.sm),
+                    AsodyaPaginationBar(
+                      page: safePage,
+                      totalPages: totalPages,
+                      summaryText:
+                          'Showing ${startIndex + 1}-$endIndex of ${filtered.length} tasks',
+                      onPageChanged: (int next) => setState(() => _page = next),
+                    ),
+                    if (ctrl.hasMore) ...<Widget>[
+                      const SizedBox(height: AsodyaSpacing.md),
                       Center(
                         child: AsodyaButton(
                           label: 'Load More',
@@ -327,6 +524,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                               ctrl.loadMore(workspaceId: widget.workspaceId),
                         ),
                       ),
+                    ],
                   ],
                 ],
               ),

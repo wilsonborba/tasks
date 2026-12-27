@@ -10,7 +10,6 @@ import '../../../../domain/models/task_models.dart';
 import '../../../../domain/models/workspace_models.dart';
 import '../../../../domain/services/recurrence_engine.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
-import '../../components/tasks_common_widgets.dart';
 import '../../handlers/tasks_ui_formatters.dart';
 
 /// Displays personal Focus Roles, Role Bindings, Role planning buckets, and
@@ -22,6 +21,7 @@ class GoalsRolesView extends StatefulWidget {
     required this.planningController,
     required this.workspacesController,
     required this.tasksController,
+    this.searchQuery = '',
   });
 
   static const Key addRoleButtonKey = ValueKey<String>('goals_add_role_button');
@@ -31,6 +31,7 @@ class GoalsRolesView extends StatefulWidget {
   final PlanningController planningController;
   final WorkspacesController workspacesController;
   final TasksController tasksController;
+  final String searchQuery;
 
   @override
   State<GoalsRolesView> createState() => _GoalsRolesViewState();
@@ -435,8 +436,13 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
               ctrl,
             );
 
+            final double viewportWidth = MediaQuery.sizeOf(context).width;
             return SingleChildScrollView(
-              padding: const EdgeInsets.all(AsodyaSpacing.lg),
+              padding: EdgeInsets.all(
+                AsodyaSpacing.isMobile(viewportWidth)
+                    ? AsodyaSpacing.md
+                    : AsodyaSpacing.lg,
+              ),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(
@@ -474,23 +480,37 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
     TextTheme textTheme,
     PlanningController ctrl,
   ) {
+    final String q = widget.searchQuery.trim().toLowerCase();
+    final List<UserRole> roles = q.isEmpty
+        ? ctrl.roles
+        : ctrl.roles
+            .where(
+              (UserRole r) =>
+                  r.name.toLowerCase().contains(q) ||
+                  (r.description ?? '').toLowerCase().contains(q),
+            )
+            .toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        TasksSectionHeader(
-          eyebrow: 'Personal Focus',
+        AsodyaWorkspaceHeader(
           title: 'Life Roles',
           subtitle: 'Private roles inherit from Workspace down to Tasks.',
-          trailing: AsodyaButton(
-            key: GoalsRolesView.addRoleButtonKey,
-            label: 'Add Role',
-            size: AsodyaButtonSize.small,
-            leading: const AsodyaIcon(AsodyaIcons.add, size: 14),
-            onPressed: _openCreateRoleDialog,
-          ),
+          countLabel: '${roles.length}',
+          countTone: AsodyaBadgeTone.info,
+          bottomSpacing: AsodyaSpacing.md,
+          actions: <Widget>[
+            AsodyaButton(
+              key: GoalsRolesView.addRoleButtonKey,
+              label: 'Add Role',
+              size: AsodyaButtonSize.small,
+              leading: const AsodyaIcon(AsodyaIcons.add, size: 14),
+              onPressed: _openCreateRoleDialog,
+            ),
+          ],
         ),
-        const SizedBox(height: AsodyaSpacing.md),
-        if (ctrl.roles.isEmpty)
+        if (roles.isEmpty)
           AsodyaEmptyState(
             state: AsodyaVisualState.emptyProjects,
             size: AsodyaStateSize.compact,
@@ -500,7 +520,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
             onPrimaryAction: _openCreateRoleDialog,
           )
         else
-          for (final UserRole role in ctrl.roles) ...<Widget>[
+          for (final UserRole role in roles) ...<Widget>[
             _buildRoleCard(context, tokens, textTheme, ctrl, role),
             const SizedBox(height: AsodyaSpacing.sm),
           ],
@@ -606,25 +626,38 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
     final Map<String, String> roleNames = <String, String>{
       for (final UserRole r in ctrl.roles) r.id: r.name,
     };
+    final String q = widget.searchQuery.trim().toLowerCase();
+    final List<GoalSummary> goals = q.isEmpty
+        ? ctrl.goals
+        : ctrl.goals
+            .where(
+              (GoalSummary g) =>
+                  g.title.toLowerCase().contains(q) ||
+                  (g.horizonKey ?? '').toLowerCase().contains(q),
+            )
+            .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        TasksSectionHeader(
-          eyebrow: 'Strategic Layer',
+        AsodyaWorkspaceHeader(
           title: 'Goals and Vision',
           subtitle:
               'Track long-term targets linked across tasks, lists, and projects.',
-          trailing: AsodyaButton(
-            key: GoalsRolesView.addGoalButtonKey,
-            label: 'Add Goal',
-            size: AsodyaButtonSize.small,
-            leading: const AsodyaIcon(AsodyaIcons.add, size: 14),
-            onPressed: _openCreateGoalDialog,
-          ),
+          countLabel: '${goals.length}',
+          countTone: AsodyaBadgeTone.info,
+          bottomSpacing: AsodyaSpacing.md,
+          actions: <Widget>[
+            AsodyaButton(
+              key: GoalsRolesView.addGoalButtonKey,
+              label: 'Add Goal',
+              size: AsodyaButtonSize.small,
+              leading: const AsodyaIcon(AsodyaIcons.add, size: 14),
+              onPressed: _openCreateGoalDialog,
+            ),
+          ],
         ),
-        const SizedBox(height: AsodyaSpacing.md),
-        if (ctrl.goals.isEmpty)
+        if (goals.isEmpty)
           AsodyaEmptyState(
             state: AsodyaVisualState.analytics,
             title: 'No Goals created yet',
@@ -634,7 +667,7 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
             onPrimaryAction: _openCreateGoalDialog,
           )
         else
-          for (final GoalSummary goal in ctrl.goals) ...<Widget>[
+          for (final GoalSummary goal in goals) ...<Widget>[
             _buildGoalCard(
               context,
               tokens,

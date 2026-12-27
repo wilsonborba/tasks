@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 
 import '../../../../domain/models/draft_models.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
-import '../../components/tasks_common_widgets.dart';
 import '../../handlers/tasks_ui_formatters.dart';
 
 /// Displays synchronized AI-extracted task drafts for user review.
@@ -17,6 +16,7 @@ class AiDraftsView extends StatefulWidget {
     required this.workspaceId,
     required this.draftsController,
     required this.onDraftApplied,
+    this.searchQuery = '',
   });
 
   static const Key applyDraftButtonKey =
@@ -28,6 +28,7 @@ class AiDraftsView extends StatefulWidget {
 
   final String workspaceId;
   final DraftsController draftsController;
+  final String searchQuery;
   final VoidCallback onDraftApplied;
 
   @override
@@ -209,18 +210,35 @@ class _AiDraftsViewState extends State<AiDraftsView> {
       listenable: widget.draftsController,
       builder: (BuildContext context, Widget? _) {
         final DraftsController ctrl = widget.draftsController;
-        final List<AiDraftSummary> filtered = _filterStatus == null
-            ? ctrl.drafts
-            : ctrl.drafts
-                .where((AiDraftSummary d) => d.status == _filterStatus)
-                .toList();
+        final String q = widget.searchQuery.trim().toLowerCase();
+        final List<AiDraftSummary> filtered = ctrl.drafts
+            .where((AiDraftSummary d) {
+              if (_filterStatus != null && d.status != _filterStatus) {
+                return false;
+              }
+              if (q.isNotEmpty) {
+                final String hay =
+                    '${d.sourceNoteId ?? ''} ${d.ownerAppId} ${d.status.value}'
+                        .toLowerCase();
+                if (!hay.contains(q)) {
+                  return false;
+                }
+              }
+              return true;
+            })
+            .toList();
         final AiDraftDetail? activeDetail =
             ctrl.selectedDraft?.summary.id == _loadedDetailId
                 ? ctrl.selectedDraft
                 : null;
+        final double viewportWidth = MediaQuery.sizeOf(context).width;
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(AsodyaSpacing.lg),
+          padding: EdgeInsets.all(
+            AsodyaSpacing.isMobile(viewportWidth)
+                ? AsodyaSpacing.md
+                : AsodyaSpacing.lg,
+          ),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(
@@ -229,29 +247,46 @@ class _AiDraftsViewState extends State<AiDraftsView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  TasksSectionHeader(
-                    eyebrow: 'AI OUTPUT',
+                  AsodyaWorkspaceHeader(
                     title: 'AI Drafts Inbox',
                     subtitle:
                         'Review, edit, apply, or discard tasks extracted from your notes before they enter your workspace.',
-                    trailing: AsodyaButton(
-                      label: 'Refresh',
-                      size: AsodyaButtonSize.small,
-                      variant: AsodyaButtonVariant.secondary,
-                      leading: const AsodyaIcon(AsodyaIcons.refresh, size: 14),
-                      onPressed: () => ctrl.loadDrafts(),
-                    ),
-                  ),
-                  const SizedBox(height: AsodyaSpacing.md),
-                  Wrap(
-                    spacing: AsodyaSpacing.xs,
-                    runSpacing: AsodyaSpacing.xs,
-                    children: <Widget>[
-                      _statusChip('Pending Review', DraftStatus.pendingReview),
-                      _statusChip('Applied', DraftStatus.applied),
-                      _statusChip('Discarded', DraftStatus.discarded),
-                      _statusChip('All', null),
+                    countLabel: '${filtered.length} drafts',
+                    countTone: AsodyaBadgeTone.info,
+                    bottomSpacing: AsodyaSpacing.md,
+                    actions: <Widget>[
+                      AsodyaButton(
+                        label: 'Refresh',
+                        size: AsodyaButtonSize.small,
+                        variant: AsodyaButtonVariant.secondary,
+                        leading: const AsodyaIcon(AsodyaIcons.refresh, size: 14),
+                        onPressed: () => ctrl.loadDrafts(),
+                      ),
                     ],
+                    toolbar: AsodyaFilterBar<DraftStatus?>(
+                      options: <AsodyaFilterOption<DraftStatus?>>[
+                        const AsodyaFilterOption<DraftStatus?>(
+                          value: DraftStatus.pendingReview,
+                          label: 'Pending Review',
+                        ),
+                        const AsodyaFilterOption<DraftStatus?>(
+                          value: DraftStatus.applied,
+                          label: 'Applied',
+                        ),
+                        const AsodyaFilterOption<DraftStatus?>(
+                          value: DraftStatus.discarded,
+                          label: 'Discarded',
+                        ),
+                        const AsodyaFilterOption<DraftStatus?>(
+                          value: null,
+                          label: 'All',
+                        ),
+                      ],
+                      selectedValue: _filterStatus,
+                      onSelected:
+                          (DraftStatus? next) =>
+                              setState(() => _filterStatus = next),
+                    ),
                   ),
                   const SizedBox(height: AsodyaSpacing.md),
                   // Explicit AI07 capability gate notice for complex generation.
@@ -363,17 +398,6 @@ class _AiDraftsViewState extends State<AiDraftsView> {
           ),
         );
       },
-    );
-  }
-
-  Widget _statusChip(String label, DraftStatus? value) {
-    final bool selected = _filterStatus == value;
-    return AsodyaButton(
-      label: label,
-      size: AsodyaButtonSize.small,
-      variant:
-          selected ? AsodyaButtonVariant.primary : AsodyaButtonVariant.secondary,
-      onPressed: () => setState(() => _filterStatus = value),
     );
   }
 

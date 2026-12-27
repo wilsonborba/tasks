@@ -222,25 +222,41 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              AsodyaIcon(
-                _platformIcon(platform),
-                size: 20,
-                color: available ? tokens.brandGreen : tokens.inkMuted,
-              ),
-              const SizedBox(width: AsodyaSpacing.sm),
-              Expanded(
-                child: Text(
-                  downloadPlatformTitle(platform),
-                  style: textTheme.titleLarge?.copyWith(
-                    color: tokens.inkPrimary,
-                    fontWeight: FontWeight.w700,
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints box) {
+              final bool stackBadge =
+                  box.maxWidth.isFinite && box.maxWidth < 290;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      AsodyaIcon(
+                        _platformIcon(platform),
+                        size: 20,
+                        color: available ? tokens.brandGreen : tokens.inkMuted,
+                      ),
+                      const SizedBox(width: AsodyaSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          downloadPlatformTitle(platform),
+                          style: textTheme.titleLarge?.copyWith(
+                            color: tokens.inkPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (!stackBadge)
+                        AsodyaBadge(label: statusLabel, tone: statusTone),
+                    ],
                   ),
-                ),
-              ),
-              AsodyaBadge(label: statusLabel, tone: statusTone),
-            ],
+                  if (stackBadge) ...<Widget>[
+                    const SizedBox(height: AsodyaSpacing.xs),
+                    AsodyaBadge(label: statusLabel, tone: statusTone),
+                  ],
+                ],
+              );
+            },
           ),
           const SizedBox(height: AsodyaSpacing.xs),
           Text(
