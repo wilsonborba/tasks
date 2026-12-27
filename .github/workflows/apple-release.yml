@@ -82,7 +82,7 @@ jobs:
           rm -rf "$STAGE"
           mkdir -p "$STAGE/Payload"
           ditto "$IOS_APP" "$STAGE/Payload/$IOS_APP_NAME"
-          (cd "$STAGE" && zip -qry "$GITHUB_WORKSPACE/dist/tasks-ios-unsigned.ipa" Payload)
+          (cd "$STAGE" && zip -qry "$GITHUB_WORKSPACE/dist/tasks-ios-universal-manual.ipa" Payload)
           rm -rf "$STAGE"
 
       - name: Generate SHA-256 checksums
@@ -90,8 +90,8 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          shasum -a 256 tasks-macos-universal.dmg tasks-ios-unsigned.ipa > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          shasum -a 256 tasks-macos-universal.dmg tasks-ios-universal-manual.ipa > SHA256SUMS-apple.txt
+          cat SHA256SUMS-apple.txt
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -99,8 +99,8 @@ jobs:
           name: tasks-apple-release-${{ github.run_id }}
           path: |
             dist/tasks-macos-universal.dmg
-            dist/tasks-ios-unsigned.ipa
-            dist/SHA256SUMS.txt
+            dist/tasks-ios-universal-manual.ipa
+            dist/SHA256SUMS-apple.txt
           retention-days: 14
 
       - name: Upload binaries to GitHub Release
@@ -113,6 +113,6 @@ jobs:
           set -euo pipefail
           gh release upload "$RELEASE_TAG" \
             dist/tasks-macos-universal.dmg \
-            dist/tasks-ios-unsigned.ipa \
-            dist/SHA256SUMS.txt \
+            dist/tasks-ios-universal-manual.ipa \
+            dist/SHA256SUMS-apple.txt \
             --clobber
