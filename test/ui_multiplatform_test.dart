@@ -1945,6 +1945,15 @@ void main() {
       WidgetTester tester,
     ) async {
       expect(Directory('assets').existsSync(), isFalse);
+      final List<File> opaqueJpgs = Directory('lib/presentation/frontend/assets')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((File f) {
+            final String lower = f.path.toLowerCase();
+            return lower.endsWith('.jpg') || lower.endsWith('.jpeg');
+          })
+          .toList();
+      expect(opaqueJpgs, isEmpty, reason: 'AS3.ASSETS.ALPHA.01 forbids JPGs');
       for (final String path in <String>[
         'web/install.sh',
         'web/favicon.png',

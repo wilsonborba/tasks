@@ -2,7 +2,7 @@ name: tasks
 description: "Multi-platform task, goal, and workspace manager."
 publish_to: 'none'
 
-version: 1.4.1+6
+version: 1.4.2+7
 
 environment:
   sdk: ^3.11.1
@@ -32,5 +32,5 @@ flutter:
   uses-material-design: true
   assets:
     - lib/presentation/frontend/assets/version.json
-    - lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_light.jpg
-    - lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_dark.jpg
+    - lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_light.webp
+    - lib/presentation/frontend/assets/scenes/c1_06_tasks_momentum_dark.webp

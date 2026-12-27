@@ -1,6 +1,15 @@
 # Changelog
 
 
+## v1.4.2 - 2026-12-27
+
+
+### Bug Fixes
+
+- Replace opaque JPG hero scene assets with transparent RGBA WebP assets (`AS3.ASSETS.ALPHA.01`)
+- Add configurable Apple runner selection defaulting to `macos-15-intel` in `.github/workflows/apple-release.yml`
+
+
 ## v1.4.1 - 2026-12-27
 
 

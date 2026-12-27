@@ -13,10 +13,10 @@ import '../../../domain/models/workspace_models.dart';
 /// Fallback Rule 29 version info used before `version.json` finishes loading.
 final AppVersionInfo fallbackAppVersionInfo = AppVersionInfo(
   appName: 'tasks',
-  version: '1.4.1',
-  buildNumber: '6',
+  version: '1.4.2',
+  buildNumber: '7',
   packageName: 'tasks',
-  deployedAt: DateTime.parse('2026-12-27T18:55:00+07:00'),
+  deployedAt: DateTime.parse('2026-12-27T19:15:00+07:00'),
 );
 
 /// Maps a domain [AuthSessionUser] into `asodya_ui`'s [AsodyaUserProfile].
