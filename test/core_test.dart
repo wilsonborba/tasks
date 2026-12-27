@@ -198,6 +198,25 @@ void main() {
       }
     });
 
+    test('compares semantic versions accurately for desktop update checks', () {
+      expect(compareSemanticVersions('1.5.1', '1.5.1'), 0);
+      expect(compareSemanticVersions('v1.6.0', '1.5.1+9'), greaterThan(0));
+      expect(compareSemanticVersions('1.10.0', '1.9.9'), greaterThan(0));
+      expect(compareSemanticVersions('1.5.0', '1.5.1'), lessThan(0));
+      expect(
+        isRemoteVersionNewer(currentVersion: '1.5.1', latestVersion: '1.6.0'),
+        isTrue,
+      );
+      expect(
+        isRemoteVersionNewer(currentVersion: '1.5.1', latestVersion: '1.5.1'),
+        isFalse,
+      );
+      expect(
+        isRemoteVersionNewer(currentVersion: '1.5.1', latestVersion: '1.4.9'),
+        isFalse,
+      );
+    });
+
     test('loads remote version.json and falls back to bundled asset', () async {
       final _FakeAssetBundle bundle = _FakeAssetBundle(<String, String>{
         AppSettings.versionAssetPath:

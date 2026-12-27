@@ -30,6 +30,7 @@ import 'package:tasks/presentation/frontend/widgets/workspace/recurrence_builder
 import 'package:tasks/presentation/frontend/widgets/workspace/task_detail_inspector.dart';
 import 'package:tasks/presentation/frontend/widgets/workspace/tasks_horizon_list_view.dart';
 import 'package:tasks/presentation/frontend/widgets/workspace/tasks_kanban_view.dart';
+import 'package:tasks/presentation/frontend/widgets/workspace/tasks_workspace_view.dart';
 
 // Valid 1x1 transparent PNG bytes to avoid NetworkImage HTTP errors in tests.
 final Uint8List _transparentPng = base64Decode(
@@ -83,11 +84,13 @@ class _StubAuthRepo implements AuthRepository {
     this.session,
     this.exchangeOk = true,
     this.legalAccepted = true,
+    this.desktopUpdateOverride,
   });
 
   AuthSessionUser? session;
   bool exchangeOk;
   bool legalAccepted;
+  PlatformReleaseLookup? desktopUpdateOverride;
   final List<String> acceptedDocs = <String>[];
 
   @override
@@ -231,6 +234,21 @@ class _StubAuthRepo implements AuthRepository {
       releasesPageUri:
           Uri.parse('https://github.com/wilsonborba/tasks/releases'),
     );
+  }
+
+  @override
+  Future<PlatformReleaseLookup> checkDesktopUpdate(
+    DownloadPlatform platform,
+  ) async {
+    if (desktopUpdateOverride != null) {
+      return desktopUpdateOverride!;
+    }
+    final PlatformDownloadCatalog catalog = await loadDownloadCatalog();
+    return catalog[platform] ??
+        PlatformReleaseLookup(
+          platform: platform,
+          status: ReleaseLookupStatus.unavailable,
+        );
   }
 }
 
@@ -413,8 +431,21 @@ class _StubTasksRepo implements TasksRepository {
   Future<TaskPage> listWorkspaceTasks(
     String workspaceId, [
     TaskListQuery? query,
-  ]) =>
-      listUnifiedTasks(query);
+  ]) async {
+    lastQuery = query;
+    if (query?.parentTaskId != null) {
+      return TaskPage(
+        items: subtasks[query!.parentTaskId!] ?? const <TaskSummary>[],
+        hasMore: false,
+      );
+    }
+    return TaskPage(
+      items: tasks
+          .where((TaskSummary t) => t.workspaceId == workspaceId)
+          .toList(growable: false),
+      hasMore: false,
+    );
+  }
 
   @override
   Future<TaskDetail> createTask(
@@ -954,8 +985,8 @@ void main() {
       expect(find.text('Download Tasks for Every Device'), findsOneWidget);
       expect(find.text('tasks-linux-x64-0.1.0.tar.gz'), findsOneWidget);
       expect(find.text('tasks-macos-0.1.0.dmg'), findsOneWidget);
-      expect(find.text('tasks-android-0.1.0.apk'), findsOneWidget);
-      expect(find.text('Not published yet'), findsOneWidget);
+      expect(find.text('tasks-android-0.1.0.apk'), findsNWidgets(2));
+      expect(find.text('Not published yet'), findsNWidgets(2));
       expect(
         find.textContaining('0123456789abcdef0123456789abcdef'),
         findsWidgets,
@@ -1922,6 +1953,18 @@ void main() {
               findsOneWidget,
             );
           }
+          for (final DownloadDevice device in DownloadDevice.values) {
+            expect(
+              find.byKey(TasksDownloadsView.deviceCardKey(device)),
+              findsOneWidget,
+            );
+          }
+          expect(find.text('iPhone'), findsOneWidget);
+          expect(find.text('iPad'), findsOneWidget);
+          expect(find.text('Android Phone'), findsOneWidget);
+          expect(find.text('Android Tablet'), findsOneWidget);
+          expect(find.textContaining('iPadOS'), findsWidgets);
+          expect(find.textContaining('Android tablets'), findsWidgets);
           expect(find.byKey(TasksDownloadsView.sourceCommandKey), findsOneWidget);
           expect(
             find.byWidgetPredicate(
@@ -1968,6 +2011,15 @@ void main() {
               find.byKey(TasksDownloadsView.iosGuideButtonKey),
             );
             await tester.tap(find.byKey(TasksDownloadsView.iosGuideButtonKey));
+            await tester.pumpAndSettle();
+            expect(find.text('Manual iOS and iPadOS Installation'), findsOneWidget);
+            await tester.tap(find.text('Close'));
+            await tester.pumpAndSettle();
+
+            await tester.ensureVisible(
+              find.byKey(TasksDownloadsView.ipadGuideButtonKey),
+            );
+            await tester.tap(find.byKey(TasksDownloadsView.ipadGuideButtonKey));
             await tester.pumpAndSettle();
             expect(find.text('Manual iOS and iPadOS Installation'), findsOneWidget);
             await tester.tap(find.text('Close'));
@@ -2536,6 +2588,295 @@ void main() {
           isFalse,
           reason: 'Internal jargon found in ${file.path}',
         );
+      }
+    });
+
+    testWidgets('AS3.NATIVE.UPDATER.01 renders Check for Updates in macOS and Linux desktop sidebars/drawers, compares versions, and hides on Web', (
+      WidgetTester tester,
+    ) async {
+      // 1. Web workspace must NOT display native desktop updater button.
+      _setViewport(tester, const Size(1440, 900));
+      final TasksAppContainer webContainer = _buildContainer(
+        authRepo: _StubAuthRepo(
+          session: const AuthSessionUser(
+            userUuidId: 'user-uuid-42',
+            email: 'wilson@asodya.com',
+            firstName: 'Wilson',
+          ),
+        ),
+      );
+      addTearDown(webContainer.dispose);
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('updater_web'),
+          container: webContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/workspace',
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(AsodyaWorkspaceShell.sidebarAccountTriggerKey),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(TasksWorkspaceView.checkForUpdatesButtonKey),
+        findsNothing,
+      );
+
+      // 2. macOS Desktop displays Check for Updates in sidebarPreferencesExtra and reports newer update via api.asodya.com.
+      final List<Uri> opened = <Uri>[];
+      final TasksAppContainer macContainer = _buildContainer(
+        authRepo: _StubAuthRepo(
+          session: const AuthSessionUser(
+            userUuidId: 'user-uuid-42',
+            email: 'wilson@asodya.com',
+            firstName: 'Wilson',
+          ),
+          desktopUpdateOverride: PlatformReleaseLookup(
+            platform: DownloadPlatform.macos,
+            status: ReleaseLookupStatus.available,
+            asset: ReleaseAssetMetadata(
+              platform: DownloadPlatform.macos,
+              version: '1.6.0',
+              filename: 'tasks-macos-universal.dmg',
+              sizeBytes: 24117248,
+              sha256:
+                  'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+              downloadUrl: Uri.parse(
+                'https://api.asodya.com/apps/tasks/v1/downloads/macos/installer.dmg',
+              ),
+            ),
+          ),
+        ),
+      );
+      addTearDown(macContainer.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('updater_macos'),
+          container: macContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: false,
+          platformOverride: TargetPlatform.macOS,
+          initialConsentAccepted: true,
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+          onOpenExternalUri: (Uri uri) async {
+            opened.add(uri);
+            return true;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(AsodyaWorkspaceShell.sidebarAccountTriggerKey),
+      );
+      await tester.pumpAndSettle();
+      final Finder updateBtn =
+          find.byKey(TasksWorkspaceView.checkForUpdatesButtonKey);
+      expect(updateBtn, findsOneWidget);
+      await tester.ensureVisible(updateBtn);
+      await tester.tap(updateBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(TasksWorkspaceView.updateDialogKey), findsOneWidget);
+      expect(find.text('Update available: v1.6.0'), findsOneWidget);
+      expect(
+        find.textContaining('abcdef0123456789abcdef0123456789'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(TasksWorkspaceView.updateDownloadButtonKey));
+      await tester.pumpAndSettle();
+      expect(
+        opened,
+        contains(
+          Uri.parse(
+            'https://api.asodya.com/apps/tasks/v1/downloads/macos/installer.dmg',
+          ),
+        ),
+      );
+
+      // 3. Linux mobile/tablet drawer (< 1024px) shows Check for Updates and reports Up to date when version matches.
+      _setViewport(tester, const Size(768, 1024));
+      final TasksAppContainer linuxContainer = _buildContainer(
+        authRepo: _StubAuthRepo(
+          session: const AuthSessionUser(
+            userUuidId: 'user-uuid-42',
+            email: 'wilson@asodya.com',
+            firstName: 'Wilson',
+          ),
+          desktopUpdateOverride: PlatformReleaseLookup(
+            platform: DownloadPlatform.linux,
+            status: ReleaseLookupStatus.available,
+            asset: ReleaseAssetMetadata(
+              platform: DownloadPlatform.linux,
+              version: _testVersion.version,
+              filename: 'tasks-linux-x64-0.1.0.tar.gz',
+              sizeBytes: 18454938,
+              sha256:
+                  '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+              downloadUrl: Uri.parse(
+                'https://api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz',
+              ),
+            ),
+          ),
+        ),
+      );
+      addTearDown(linuxContainer.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('updater_linux_drawer'),
+          container: linuxContainer,
+          initialVersionInfo: _testVersion,
+          isWebOverride: false,
+          platformOverride: TargetPlatform.linux,
+          initialConsentAccepted: true,
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(AsodyaWorkspaceShell.mobileDrawerButtonKey),
+      );
+      await tester.pumpAndSettle();
+      final Finder drawerUpdateBtn =
+          find.byKey(TasksWorkspaceView.checkForUpdatesButtonKey);
+      expect(drawerUpdateBtn, findsOneWidget);
+      await tester.ensureVisible(drawerUpdateBtn);
+      await tester.tap(drawerUpdateBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('Up to date'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('Aggregates cross-workspace tasks (Annotations + Personal) immediately on load and supports workspace switcher filtering', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(1280, 900));
+      final _StubTasksRepo tasksRepo = _StubTasksRepo();
+      tasksRepo.tasks
+        ..clear()
+        ..add(
+          TaskSummary(
+            id: 'task-anno-only',
+            workspaceId: 'ws-annotations',
+            title: 'Follow up highlighted note in Annotations',
+            ownerAppId: 'annotations',
+            createdViaAppId: 'annotations',
+            actor: const Actor(
+              actorType: ActorType.human,
+              actorId: 'user-uuid-42',
+            ),
+            taskKind: TaskKind.todo,
+            status: TaskStatus.todo,
+            priority: 2,
+            isImportant: false,
+            position: 0,
+            visibility: 'private',
+            revision: 1,
+            hasBody: false,
+            createdAt: '2026-12-27T00:00:00Z',
+            updatedAt: '2026-12-27T00:00:00Z',
+          ),
+        );
+
+      final TasksAppContainer container = _buildContainer(
+        authRepo: _StubAuthRepo(
+          session: const AuthSessionUser(
+            userUuidId: 'user-uuid-42',
+            email: 'wilson@asodya.com',
+            firstName: 'Wilson',
+          ),
+        ),
+        tasksRepo: tasksRepo,
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        TasksApp(
+          key: const ValueKey<String>('cross_ws_aggregation'),
+          container: container,
+          initialVersionInfo: _testVersion,
+          isWebOverride: true,
+          initialRoute: '/workspace',
+          avatarImageProviderOverride: MemoryImage(_transparentPng),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Personal workspace is empty, yet Annotations task appears immediately via GET /tasks.
+      expect(
+        find.text('Follow up highlighted note in Annotations'),
+        findsOneWidget,
+      );
+
+      // Filter explicitly to Personal workspace -> Annotations task hides.
+      await tester.tap(find.byKey(TasksWorkspaceView.workspaceSwitcherKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Personal').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Follow up highlighted note in Annotations'),
+        findsNothing,
+      );
+
+      // Switch back to All Workspaces -> Annotations task returns.
+      await tester.tap(find.byKey(TasksWorkspaceView.workspaceSwitcherKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All Workspaces').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Follow up highlighted note in Annotations'),
+        findsOneWidget,
+      );
+    });
+
+    test('AS3.LOGO.ALLPLATFORMS.01 verifies native and web L1 launcher icon presence', () {
+      for (final String density in const <String>[
+        'mdpi',
+        'hdpi',
+        'xhdpi',
+        'xxhdpi',
+        'xxxhdpi',
+      ]) {
+        expect(
+          File('android/app/src/main/res/mipmap-$density/ic_launcher.png')
+              .existsSync(),
+          isTrue,
+        );
+      }
+
+      final List<File> iosIcons = Directory(
+        'ios/Runner/Assets.xcassets/AppIcon.appiconset',
+      )
+          .listSync()
+          .whereType<File>()
+          .where((File f) => f.path.endsWith('.png'))
+          .toList();
+      expect(iosIcons, hasLength(15));
+
+      final List<File> macosIcons = Directory(
+        'macos/Runner/Assets.xcassets/AppIcon.appiconset',
+      )
+          .listSync()
+          .whereType<File>()
+          .where((File f) => f.path.endsWith('.png'))
+          .toList();
+      expect(macosIcons, hasLength(7));
+
+      expect(File('linux/tasks.png').existsSync(), isTrue);
+      for (final String webIcon in const <String>[
+        'web/favicon.png',
+        'web/icons/Icon-192.png',
+        'web/icons/Icon-512.png',
+        'web/icons/Icon-maskable-192.png',
+        'web/icons/Icon-maskable-512.png',
+      ]) {
+        expect(File(webIcon).existsSync(), isTrue);
       }
     });
   });

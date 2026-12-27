@@ -431,6 +431,66 @@ void main() {
         'https://api.asodya.com/apps/tasks/v1/downloads/macos/development.zip',
       );
     });
+
+    test('checkDesktopUpdate queries canonical /downloads/linux-x64 and /downloads/macos endpoints', () async {
+      const String validSha =
+          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      final List<String> paths = <String>[];
+      final MockClient mock = MockClient((http.Request req) async {
+        paths.add(req.url.path);
+        if (req.url.path == '/apps/tasks/v1/downloads/linux-x64') {
+          return _okEnvelope('download_metadata_retrieved', <String, dynamic>{
+            'available': true,
+            'download_path': '/downloads/linux-x64/tar.gz',
+            'version': '1.6.0',
+            'filename': 'tasks-linux-x64-1.6.0.tar.gz',
+            'size_bytes': 123456,
+            'sha256': validSha,
+          });
+        }
+        if (req.url.path == '/apps/tasks/v1/downloads/macos') {
+          return _okEnvelope('download_metadata_retrieved', <String, dynamic>{
+            'available': true,
+            'download_path': '/downloads/macos/installer.dmg',
+            'version': '1.6.0',
+            'filename': 'tasks-macos-universal.dmg',
+            'size_bytes': 234567,
+            'sha256': validSha,
+          });
+        }
+        return _okEnvelope('not_found', null, status: 404);
+      });
+
+      final ReleaseDownloadsClient client = ReleaseDownloadsClient(
+        settings: settings,
+        transport: GatewayHttpTransport(client: mock),
+      );
+
+      final PlatformReleaseLookup linux =
+          await client.checkDesktopUpdate(DownloadPlatform.linux);
+      expect(linux.isAvailable, isTrue);
+      expect(linux.asset?.version, '1.6.0');
+      expect(
+        linux.asset?.downloadUrl.toString(),
+        'https://api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz',
+      );
+
+      final PlatformReleaseLookup macos =
+          await client.checkDesktopUpdate(DownloadPlatform.macos);
+      expect(macos.isAvailable, isTrue);
+      expect(macos.asset?.filename, 'tasks-macos-universal.dmg');
+      expect(
+        macos.asset?.downloadUrl.toString(),
+        'https://api.asodya.com/apps/tasks/v1/downloads/macos/installer.dmg',
+      );
+      expect(
+        paths,
+        <String>[
+          '/apps/tasks/v1/downloads/linux-x64',
+          '/apps/tasks/v1/downloads/macos',
+        ],
+      );
+    });
   });
 
   group('TasksApiClient full endpoint contract', () {

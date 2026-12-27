@@ -1,6 +1,21 @@
 # Changelog
 
 
+## v1.5.1 - 2026-12-27
+
+
+### Features
+
+- Add explicit Linux, macOS, iPhone, iPad, Android Phone, and Android Tablet cards on `/downloads`
+- Add in-app Check for Updates action and dialog for desktop macOS and Linux builds
+- Aggregate tasks across all accessible workspaces by default while preserving workspace switcher filtering
+
+### Bug Fixes
+
+- Regenerate all native platform launcher icons (Android, iOS, macOS, Linux, and Web) from the locked Tasks L1 logo
+- Package macOS universal (`arm64` + `x86_64`) builds with deep ad-hoc signing and HFS+ UDZO `.dmg` output for macOS Monterey 12+ compatibility
+
+
 ## v1.5.0 - 2026-12-27
 
 

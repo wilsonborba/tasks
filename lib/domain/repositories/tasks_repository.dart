@@ -27,6 +27,7 @@ abstract interface class AuthRepository {
   Future<LegalConsentState> getLegalStatus();
   Future<LegalDocumentStatus> acceptLegalDocument(String documentType);
   Future<PlatformDownloadCatalog> loadDownloadCatalog();
+  Future<PlatformReleaseLookup> checkDesktopUpdate(DownloadPlatform platform);
 }
 
 /// Workspaces, Projects, Lists, List Groups, Workflow Flags, and Tags repository.
@@ -198,6 +199,12 @@ class RemoteAuthRepository implements AuthRepository {
   @override
   Future<PlatformDownloadCatalog> loadDownloadCatalog() =>
       downloadsClient.loadCatalog();
+
+  @override
+  Future<PlatformReleaseLookup> checkDesktopUpdate(
+    DownloadPlatform platform,
+  ) =>
+      downloadsClient.checkDesktopUpdate(platform);
 }
 
 /// Default remote implementation of [WorkspacesRepository].

@@ -80,6 +80,41 @@ String formatRule29VersionLabel({
   return 'v$normalized $_middleDot ${formatRule29IctTimestamp(deployedAt)}';
 }
 
+/// Compares two semantic version strings (ignoring leading `v` and build/tag
+/// suffixes). Returns `< 0` if [left] < [right], `0` if equal, `> 0` if
+/// [left] > [right].
+int compareSemanticVersions(String left, String right) {
+  List<int> parseParts(String raw) {
+    final String stripped = raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    final String core = stripped.split('+').first.split('-').first;
+    final List<String> segments = core.split('.');
+    return List<int>.generate(
+      3,
+      (int idx) => idx < segments.length
+          ? (int.tryParse(segments[idx].trim()) ?? 0)
+          : 0,
+      growable: false,
+    );
+  }
+
+  final List<int> a = parseParts(left);
+  final List<int> b = parseParts(right);
+  for (int i = 0; i < 3; i++) {
+    if (a[i] != b[i]) {
+      return a[i].compareTo(b[i]);
+    }
+  }
+  return 0;
+}
+
+/// Returns `true` when [latestVersion] is strictly newer than [currentVersion].
+bool isRemoteVersionNewer({
+  required String currentVersion,
+  required String latestVersion,
+}) {
+  return compareSemanticVersions(latestVersion, currentVersion) > 0;
+}
+
 /// Machine-readable frontend release version metadata loaded from `version.json`.
 ///
 /// Preserves Flutter's string fields (`version`, `build_number`) and separates

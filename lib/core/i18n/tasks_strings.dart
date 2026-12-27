@@ -411,4 +411,161 @@ class TasksStrings {
         pt: '$count tarefa(s) sincronizada(s)',
         th: 'ซิงค์แล้ว $count รายการ',
       );
+
+  String get navAllTasks => _pick(
+        en: 'All Tasks',
+        pt: 'Todas as Tarefas',
+        th: 'งานทั้งหมด',
+      );
+
+  String get headerAllTasks => _pick(
+        en: 'All Tasks',
+        pt: 'Todas as Tarefas',
+        th: 'งานทั้งหมด',
+      );
+
+  String get allWorkspacesLabel => _pick(
+        en: 'All Workspaces',
+        pt: 'Todos os Workspaces',
+        th: 'ทุกพื้นที่ทำงาน',
+      );
+
+  // Explicit 6-device /downloads copy (Linux, macOS, iPhone, iPad, Android Phone, Android Tablet)
+  String get deviceLinuxTitle => 'Linux';
+  String get deviceMacosTitle => 'macOS';
+  String get deviceIphoneTitle => 'iPhone';
+  String get deviceIpadTitle => 'iPad';
+
+  String get deviceAndroidPhoneTitle => _pick(
+        en: 'Android Phone',
+        pt: 'Celular Android',
+        th: 'โทรศัพท์ Android',
+      );
+
+  String get deviceAndroidTabletTitle => _pick(
+        en: 'Android Tablet',
+        pt: 'Tablet Android',
+        th: 'แท็บเล็ต Android',
+      );
+
+  String get deviceLinuxHint => _pick(
+        en: 'x64 archive (.tar.gz) or one-line terminal installer',
+        pt: 'Arquivo x64 (.tar.gz) ou instalador em linha unica',
+        th: 'ไฟล์ x64 (.tar.gz) หรือคำสั่งติดตั้งผ่านเทอร์มินัล',
+      );
+
+  String get deviceMacosHint => _pick(
+        en: 'Universal disk image (.dmg) for macOS 12 Monterey or newer',
+        pt: 'Imagem de disco universal (.dmg) para macOS 12 Monterey ou mais recente',
+        th: 'ไฟล์ติดตั้ง (.dmg) แบบ Universal สำหรับ macOS 12 Monterey ขึ้นไป',
+      );
+
+  String get deviceIphoneHint => _pick(
+        en: 'iOS direct package (.ipa) for iPhone',
+        pt: 'Pacote direto iOS (.ipa) para iPhone',
+        th: 'แพ็กเกจ iOS (.ipa) สำหรับ iPhone',
+      );
+
+  String get deviceIpadHint => _pick(
+        en: 'iPadOS direct package (.ipa) for iPad',
+        pt: 'Pacote direto iPadOS (.ipa) para iPad',
+        th: 'แพ็กเกจ iPadOS (.ipa) สำหรับ iPad',
+      );
+
+  String get deviceAndroidPhoneHint => _pick(
+        en: 'Direct install package (.apk) for Android phones',
+        pt: 'Pacote de instalacao direta (.apk) para celulares Android',
+        th: 'ไฟล์ติดตั้งโดยตรง (.apk) สำหรับโทรศัพท์ Android',
+      );
+
+  String get deviceAndroidTabletHint => _pick(
+        en: 'Direct install package (.apk) for Android tablets',
+        pt: 'Pacote de instalacao direta (.apk) para tablets Android',
+        th: 'ไฟล์ติดตั้งโดยตรง (.apk) สำหรับแท็บเล็ต Android',
+      );
+
+  String get downloadStatusAvailable => _pick(
+        en: 'Available',
+        pt: 'Disponivel',
+        th: 'พร้อมดาวน์โหลด',
+      );
+
+  String get downloadStatusUnavailable => _pick(
+        en: 'Not published yet',
+        pt: 'Ainda nao publicado',
+        th: 'ยังไม่เผยแพร่',
+      );
+
+  String get downloadStatusError => _pick(
+        en: 'Release check unavailable',
+        pt: 'Verificacao indisponivel',
+        th: 'ไม่สามารถตรวจสอบเวอร์ชันได้',
+      );
+
+  String get installStepsLabel => _pick(
+        en: 'Install Steps',
+        pt: 'Passos de Instalacao',
+        th: 'ขั้นตอนการติดตั้ง',
+      );
+
+  // Desktop In-App Updater (macOS & Linux)
+  String get checkForUpdatesLabel => _pick(
+        en: 'Check for Updates',
+        pt: 'Verificar Atualizacoes',
+        th: 'ตรวจสอบการอัปเดต',
+      );
+
+  String get updateDialogTitle => _pick(
+        en: 'App Updates',
+        pt: 'Atualizacoes do Aplicativo',
+        th: 'อัปเดตแอปพลิเคชัน',
+      );
+
+  String get checkingForUpdatesLabel => _pick(
+        en: 'Checking for the latest release...',
+        pt: 'Verificando a versao mais recente...',
+        th: 'กำลังตรวจสอบเวอร์ชันล่าสุด...',
+      );
+
+  String get updateUpToDateLabel => _pick(
+        en: 'Up to date',
+        pt: 'Atualizado',
+        th: 'เป็นเวอร์ชันล่าสุดแล้ว',
+      );
+
+  String updateAvailableLabel(String version) => _pick(
+        en: 'Update available: v$version',
+        pt: 'Atualizacao disponivel: v$version',
+        th: 'มีเวอร์ชันใหม่: v$version',
+      );
+
+  String currentVersionLine(String version) => _pick(
+        en: 'Installed version: v$version',
+        pt: 'Versao instalada: v$version',
+        th: 'เวอร์ชันที่ติดตั้ง: v$version',
+      );
+
+  String get updateNowLabel => _pick(
+        en: 'Download Update',
+        pt: 'Baixar Atualizacao',
+        th: 'ดาวน์โหลดอัปเดต',
+      );
+
+  String get updateCheckFailedLabel => _pick(
+        en: 'Could not check for updates right now. Please try again.',
+        pt: 'Nao foi possivel verificar atualizacoes agora. Tente novamente.',
+        th: 'ไม่สามารถตรวจสอบการอัปเดตได้ในขณะนี้ กรุณาลองใหม่',
+      );
+
+  String get retryLabel => _pick(
+        en: 'Retry',
+        pt: 'Tentar novamente',
+        th: 'ลองอีกครั้ง',
+      );
+
+  String get closeLabel => _pick(
+        en: 'Close',
+        pt: 'Fechar',
+        th: 'ปิด',
+      );
 }
