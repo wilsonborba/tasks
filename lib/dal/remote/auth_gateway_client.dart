@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:encrypt/encrypt.dart' as encrypt;
+import 'package:flutter/foundation.dart';
 
 import '../../core/api_envelope.dart';
 import '../../core/settings.dart';
@@ -22,8 +23,10 @@ class AuthGatewayClient {
     required this.settings,
     required this.transport,
     SecureSessionStorage? secureStorage,
+    NativeSessionHolder? sessionHolder,
     DateTime Function()? clock,
   })  : _secureStorage = secureStorage,
+        _sessionHolder = sessionHolder ?? NativeSessionHolder(),
         _clock = clock ?? _utcNow;
 
   /// Canonical Obsidian, Electric Purple, and Cyber Cyan palette (zero Orange).
@@ -44,7 +47,10 @@ class AuthGatewayClient {
   final AppSettings settings;
   final GatewayHttpTransport transport;
   final SecureSessionStorage? _secureStorage;
+  final NativeSessionHolder _sessionHolder;
   final DateTime Function() _clock;
+
+  NativeSession? get activeNativeSession => _sessionHolder.current;
 
   static DateTime _utcNow() => DateTime.now().toUtc();
 
@@ -120,6 +126,18 @@ class AuthGatewayClient {
   ///
   /// Returns `null` when the gateway responds with HTTP 401 or 403.
   Future<AuthSessionUser?> checkSession() async {
+    if (!kIsWeb && _sessionHolder.current == null && _secureStorage != null) {
+      try {
+        final NativeSession? stored = await _secureStorage.readSession();
+        if (stored != null) {
+          _sessionHolder.current = stored;
+        }
+      } on SecureStorageUnavailableException {
+        // Proceed unauthenticated if OS secure storage cannot be read yet.
+      } catch (_) {
+        // Ignore transient keystore read errors during cold boot.
+      }
+    }
     try {
       final ApiEnvelope<Map<String, dynamic>> envelope =
           await transport.getEnvelope<Map<String, dynamic>>(
@@ -141,6 +159,7 @@ class AuthGatewayClient {
       );
     } on ApiException catch (error) {
       if (error.isUnauthorized || error.isForbidden) {
+        _sessionHolder.current = null;
         return null;
       }
       rethrow;
@@ -269,6 +288,7 @@ class AuthGatewayClient {
       if (_secureStorage != null) {
         await _secureStorage.writeSession(session);
       }
+      _sessionHolder.current = session;
 
       return NativeHandoffResult(
         status: NativeHandoffStatus.success,
@@ -279,15 +299,22 @@ class AuthGatewayClient {
       );
     } on ApiException catch (error) {
       return _mapHandoffError(error);
+    } on SecureStorageUnavailableException catch (error) {
+      return NativeHandoffResult(
+        status: NativeHandoffStatus.disabled,
+        message: error.message,
+      );
     }
   }
 
   /// Reads a previously stored native session from OS secure storage.
   Future<NativeSession?> readStoredNativeSession() async {
     if (_secureStorage == null) {
-      return null;
+      return _sessionHolder.current;
     }
-    return _secureStorage.readSession();
+    final NativeSession? stored = await _secureStorage.readSession();
+    _sessionHolder.current = stored;
+    return stored;
   }
 
   /// Ends the current device session via `POST /user/sync/v1/log-out` and
@@ -301,8 +328,13 @@ class AuthGatewayClient {
     } on ApiException {
       // Clear local session even when the remote session is already expired.
     } finally {
+      _sessionHolder.current = null;
       if (_secureStorage != null) {
-        await _secureStorage.deleteSession();
+        try {
+          await _secureStorage.deleteSession();
+        } on SecureStorageUnavailableException {
+          // Best-effort clear when OS secure storage is unavailable.
+        }
       }
     }
   }

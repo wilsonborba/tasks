@@ -6,6 +6,7 @@ import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:http/http.dart' as http;
 
 import 'core/logs.dart';
 import 'core/preferences.dart';
@@ -60,6 +61,7 @@ class TasksAppContainer {
     LocalPreferencesStore? preferencesStore,
     SecureSessionStorage? secureStorage,
     PlatformBridge? platformBridge,
+    http.Client? httpClient,
     GatewayHttpTransport? transport,
     AuthRepository? authRepositoryOverride,
     WorkspacesRepository? workspacesRepositoryOverride,
@@ -79,8 +81,13 @@ class TasksAppContainer {
     );
     final PlatformBridge resolvedBridge =
         platformBridge ?? const DefaultPlatformBridge();
-    final GatewayHttpTransport httpTransport =
-        transport ?? GatewayHttpTransport(logger: logger);
+    final NativeSessionHolder sessionHolder = NativeSessionHolder();
+    final GatewayHttpTransport httpTransport = transport ??
+        GatewayHttpTransport(
+          client: httpClient,
+          logger: logger,
+          nativeSessionReader: () => sessionHolder.current,
+        );
     final TasksApiClient tasksApi = TasksApiClient(
       settings: resolvedSettings,
       transport: httpTransport,
@@ -89,6 +96,7 @@ class TasksAppContainer {
       settings: resolvedSettings,
       transport: httpTransport,
       secureStorage: secureStorage ?? const OsSecureSessionStorage(),
+      sessionHolder: sessionHolder,
     );
     final LegalConsentClient legalConsent = LegalConsentClient(
       settings: resolvedSettings,

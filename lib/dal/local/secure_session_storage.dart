@@ -1,7 +1,11 @@
 /// OS secure storage adapter for installed-app session credentials (Rule 26).
 library;
 
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../domain/models/auth_models.dart';
 
@@ -18,6 +22,14 @@ class SecureStorageUnavailableException implements Exception {
   String toString() => message;
 }
 
+/// Shared mutable holder connecting [AuthGatewayClient] session mutations to
+/// [GatewayHttpTransport] header injection on native platforms.
+class NativeSessionHolder {
+  NativeSessionHolder({this.current});
+
+  NativeSession? current;
+}
+
 /// Abstract OS secure storage contract for native sessions.
 abstract interface class SecureSessionStorage {
   Future<void> writeSession(NativeSession session);
@@ -25,27 +37,46 @@ abstract interface class SecureSessionStorage {
   Future<void> deleteSession();
 }
 
-/// MethodChannel bridge to Keychain, Android Keystore, and Linux libsecret.
+/// Real OS secure storage backed by `flutter_secure_storage` (macOS classic
+/// login Keychain, iOS Keychain, Android Keystore, and Linux libsecret).
 class OsSecureSessionStorage implements SecureSessionStorage {
   const OsSecureSessionStorage({
-    this.channelName = defaultChannelName,
-  });
+    FlutterSecureStorage? storage,
+    this.storageKey = defaultStorageKey,
+  }) : _storage = storage ?? _defaultStorage;
 
-  static const String defaultChannelName = 'com.asodya.tasks/secure_storage';
+  static const String defaultStorageKey = 'tasks.installed_session.v1';
 
-  final String channelName;
+  // Classic login Keychain works on ad-hoc / non-App-Store macOS distributions
+  // without a provisioned data-protection access group (-34018).
+  static const MacOsOptions macOsOptions = MacOsOptions(
+    usesDataProtectionKeychain: false,
+    accessibility: null,
+    synchronizable: false,
+  );
 
-  MethodChannel get _channel => MethodChannel(channelName);
+  static const FlutterSecureStorage _defaultStorage = FlutterSecureStorage(
+    mOptions: macOsOptions,
+  );
+
+  final FlutterSecureStorage _storage;
+  final String storageKey;
+
+  bool get _isMac => !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+
+  bool _missingEntitlement(PlatformException error) =>
+      error.details == -34018 || error.code == '-34018';
 
   @override
   Future<void> writeSession(NativeSession session) async {
+    final String encoded = jsonEncode(<String, dynamic>{
+      'session_id': session.sessionId,
+      'csrf_token': session.csrfToken,
+      if (session.verifiedUserUuidId != null)
+        'verified_user_uuid_id': session.verifiedUserUuidId,
+    });
     try {
-      await _channel.invokeMethod<void>('write', <String, dynamic>{
-        'session_id': session.sessionId,
-        'csrf_token': session.csrfToken,
-        if (session.verifiedUserUuidId != null)
-          'verified_user_uuid_id': session.verifiedUserUuidId,
-      });
+      await _storage.write(key: storageKey, value: encoded);
     } on MissingPluginException {
       throw const SecureStorageUnavailableException();
     } on PlatformException {
@@ -56,17 +87,23 @@ class OsSecureSessionStorage implements SecureSessionStorage {
   @override
   Future<NativeSession?> readSession() async {
     try {
-      final Map<String, dynamic>? raw =
-          await _channel.invokeMapMethod<String, dynamic>('read');
-      if (raw == null) {
+      final String? raw = await _storage
+          .read(key: storageKey)
+          .timeout(const Duration(seconds: 3));
+      if (raw == null || raw.trim().isEmpty) {
         return null;
       }
-      final String? sid = raw['session_id'] as String?;
-      final String? csrf = raw['csrf_token'] as String?;
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return null;
+      }
+      final String? sid = decoded['session_id'] as String?;
+      final String? csrf = decoded['csrf_token'] as String?;
       if (sid == null || sid.isEmpty || csrf == null || csrf.isEmpty) {
         return null;
       }
-      final String? owner = (raw['verified_user_uuid_id'] as String?)?.trim();
+      final String? owner =
+          (decoded['verified_user_uuid_id'] as String?)?.trim();
       return NativeSession(
         sessionId: sid,
         csrfToken: csrf,
@@ -76,16 +113,24 @@ class OsSecureSessionStorage implements SecureSessionStorage {
       throw const SecureStorageUnavailableException();
     } on PlatformException {
       throw const SecureStorageUnavailableException();
+    } on FormatException {
+      return null;
     }
   }
 
   @override
   Future<void> deleteSession() async {
     try {
-      await _channel.invokeMethod<void>('delete');
+      if (_isMac) {
+        await _storage.write(key: storageKey, value: '');
+      }
+      await _storage.delete(key: storageKey);
     } on MissingPluginException {
       throw const SecureStorageUnavailableException();
-    } on PlatformException {
+    } on PlatformException catch (error) {
+      if (_isMac && _missingEntitlement(error)) {
+        return;
+      }
       throw const SecureStorageUnavailableException();
     }
   }

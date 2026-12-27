@@ -5,6 +5,7 @@ import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:tasks/app.dart';
 import 'package:tasks/core/settings.dart';
 import 'package:tasks/dal/local/secure_session_storage.dart';
 import 'package:tasks/dal/remote/auth_gateway_client.dart';
@@ -668,6 +669,78 @@ void main() {
         recorded,
         contains('GET /apps/tasks/v1/tasks?horizon=week&horizon_key=2026-W52'),
       );
+    });
+
+    test(
+        'TasksAppContainer wires native handoff session into transport and hydrates cold starts',
+        () async {
+      final InMemorySecureSessionStorage sharedStorage =
+          InMemorySecureSessionStorage();
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final List<String> seenCookies = <String>[];
+      final MockClient mock = MockClient((http.Request req) async {
+        if (req.url.path == '/apps/api/v1/exchange') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'message': 'Signed in from Bangkok, Thailand',
+              'data': <String, dynamic>{
+                'session_id': 'sid-container-1',
+                'csrf_token': 'csrf-container-1',
+                'location': <String, dynamic>{
+                  'city': 'Bangkok',
+                  'country': 'Thailand',
+                },
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/user/info/v1/') {
+          final String cookie = req.headers['cookie'] ?? '';
+          seenCookies.add(cookie);
+          if (cookie == 'sid=sid-container-1; csrf=csrf-container-1') {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'message': 'OK',
+                'data': <String, dynamic>{
+                  'user_uuid_id': '2117f5d5-04ce-4d75-ab51-6f313b81bdda',
+                  'email': 'owner@example.com',
+                  'access_level': 1,
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('{"message":"Unauthorized","data":null}', 401);
+        }
+        if (req.url.path == '/apps/domain/v1/legal/status') {
+          return _okEnvelope('ok', <String, dynamic>{'documents': <String, dynamic>{}});
+        }
+        return http.Response('{}', 404);
+      });
+
+      final TasksAppContainer container = TasksAppContainer.create(
+        settings: settings,
+        secureStorage: sharedStorage,
+        httpClient: mock,
+      );
+      container.authController.startNativeHandoff();
+      final NativeHandoffResult res =
+          await container.authController.finishNativeHandoff();
+      expect(res.status, NativeHandoffStatus.success);
+      expect(container.authController.isSignedIn, isTrue);
+      expect(container.authController.user?.email, 'owner@example.com');
+      expect(seenCookies.last, 'sid=sid-container-1; csrf=csrf-container-1');
+
+      // Cold-start container with the same OS secure storage hydrates session.
+      final TasksAppContainer coldStart = TasksAppContainer.create(
+        settings: settings,
+        secureStorage: sharedStorage,
+        httpClient: mock,
+      );
+      await coldStart.authController.checkSession();
+      expect(coldStart.authController.isSignedIn, isTrue);
+      expect(coldStart.authController.user?.email, 'owner@example.com');
     });
   });
 }
