@@ -519,16 +519,18 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
             primaryActionLabel: 'Create First Role',
             onPrimaryAction: _openCreateRoleDialog,
           )
-        else
+        else ...<Widget>[
+          Divider(height: 1, color: tokens.border),
           for (final UserRole role in roles) ...<Widget>[
-            _buildRoleCard(context, tokens, textTheme, ctrl, role),
-            const SizedBox(height: AsodyaSpacing.sm),
+            _buildRoleRow(context, tokens, textTheme, ctrl, role),
+            Divider(height: 1, color: tokens.border),
           ],
+        ],
       ],
     );
   }
 
-  Widget _buildRoleCard(
+  Widget _buildRoleRow(
     BuildContext context,
     AsodyaColorTokens tokens,
     TextTheme textTheme,
@@ -546,11 +548,8 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
       }
     }
 
-    return AsodyaCard(
-      maxWidth: 560,
-      accentEdge: AsodyaAccentEdge.left,
-      accentColor: tokens.brandCyan,
-      padding: const EdgeInsets.all(AsodyaSpacing.md),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AsodyaSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -666,9 +665,10 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
             primaryActionLabel: 'Create First Goal',
             onPrimaryAction: _openCreateGoalDialog,
           )
-        else
+        else ...<Widget>[
+          Divider(height: 1, color: tokens.border),
           for (final GoalSummary goal in goals) ...<Widget>[
-            _buildGoalCard(
+            _buildGoalRow(
               context,
               tokens,
               textTheme,
@@ -678,13 +678,14 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
                   ? null
                   : roleNames[goal.userRoleId!],
             ),
-            const SizedBox(height: AsodyaSpacing.md),
+            Divider(height: 1, color: tokens.border),
           ],
+        ],
       ],
     );
   }
 
-  Widget _buildGoalCard(
+  Widget _buildGoalRow(
     BuildContext context,
     AsodyaColorTokens tokens,
     TextTheme textTheme,
@@ -697,11 +698,8 @@ class _GoalsRolesViewState extends State<GoalsRolesView> {
         ? '${goal.currentValue ?? 0} / ${goal.targetValue} ${goal.unit ?? ''}'.trim()
         : '${goal.progress.linkedTasksCompleted} / ${goal.progress.linkedTasksTotal} linked tasks';
 
-    return AsodyaCard(
-      maxWidth: 680,
-      accentEdge: AsodyaAccentEdge.left,
-      accentColor: ratio >= 1.0 ? tokens.brandGreen : tokens.brandPurple,
-      padding: const EdgeInsets.all(AsodyaSpacing.lg),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AsodyaSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[

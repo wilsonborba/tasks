@@ -36,7 +36,6 @@ class TasksSectionHeader extends StatelessWidget {
           AsodyaBadge(
             label: eyebrow!,
             tone: AsodyaBadgeTone.info,
-            accentEdge: AsodyaAccentEdge.left,
           ),
           const SizedBox(height: AsodyaSpacing.sm),
         ],
@@ -269,8 +268,8 @@ class TaskSummaryCard extends StatelessWidget {
       title: task.title,
       subtitle: task.taskKey,
       selected: selected,
-      accentEdge: AsodyaAccentEdge.left,
-      accentColor: stripeColor,
+      accentEdge: selected ? AsodyaAccentEdge.left : null,
+      accentColor: selected ? stripeColor : null,
       onTap: onTap,
       statusBadge: narrowViewport ? null : statusPill,
       trailing: trailingActions,
