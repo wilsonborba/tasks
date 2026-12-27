@@ -42,6 +42,7 @@ class TasksRootRouterView extends StatefulWidget {
     this.autoCheckSession = true,
     this.initialConsentAccepted = false,
     this.avatarImageProviderOverride,
+    this.desktopUpdater,
   });
 
   final AppSettings settings;
@@ -58,6 +59,7 @@ class TasksRootRouterView extends StatefulWidget {
   final bool autoCheckSession;
   final bool initialConsentAccepted;
   final ImageProvider? avatarImageProviderOverride;
+  final AsodyaDesktopUpdater? desktopUpdater;
 
   @override
   State<TasksRootRouterView> createState() => _TasksRootRouterViewState();
@@ -192,6 +194,7 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
         onNavigateRoute: widget.router.navigateTo,
         onSignOut: _handleSignOut,
         avatarImageProviderOverride: widget.avatarImageProviderOverride,
+        desktopUpdater: widget.desktopUpdater,
         isWebOverride: widget.router.isWeb,
         targetPlatformOverride: widget.router.targetPlatform,
       );
@@ -323,6 +326,7 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
         onNavigateRoute: _navigateToRoute,
         onSignOut: _handleSignOut,
         avatarImageProviderOverride: widget.avatarImageProviderOverride,
+        desktopUpdater: widget.desktopUpdater,
         isWebOverride: widget.router.isWeb,
         targetPlatformOverride: widget.router.targetPlatform,
         initialTaskId: route.focusedTaskId,
