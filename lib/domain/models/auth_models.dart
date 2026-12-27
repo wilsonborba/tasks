@@ -35,7 +35,7 @@ class AuthSessionUser {
       phoneNumber: _nullableString(json['phone_number']),
       accessLevel: _asInt(json['access_level']) ?? 3,
       isActive: json['is_active'] != false,
-      avatarUrl: resolvedAvatarUrl ?? jsonAvatar,
+      avatarUrl: jsonAvatar ?? resolvedAvatarUrl,
     );
   }
 
