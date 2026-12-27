@@ -18,11 +18,11 @@ import 'package:tasks/domain/models/schedule_models.dart';
 import 'package:tasks/domain/models/task_models.dart';
 import 'package:tasks/domain/models/workspace_models.dart';
 import 'package:tasks/domain/repositories/tasks_repository.dart';
-import 'package:tasks/presentation/frontend/components/tasks_common_widgets.dart';
 import 'package:tasks/presentation/frontend/widgets/onboarding/tasks_native_onboarding_view.dart';
 import 'package:tasks/presentation/frontend/widgets/public/tasks_downloads_view.dart';
 import 'package:tasks/presentation/frontend/widgets/public/tasks_home_view.dart';
 import 'package:tasks/presentation/frontend/widgets/public/tasks_landing_visuals.dart';
+import 'package:tasks/presentation/frontend/widgets/public/tasks_overview_view.dart';
 import 'package:tasks/presentation/frontend/widgets/workspace/ai_drafts_view.dart';
 import 'package:tasks/presentation/frontend/widgets/workspace/goals_roles_view.dart';
 import 'package:tasks/presentation/frontend/widgets/workspace/public_share_sheet.dart';
@@ -902,14 +902,36 @@ void main() {
         findsOneWidget,
       );
 
-      // Interactive feature preview on /.
-      await tester.enterText(
-        find.byKey(InteractiveFeaturePreview.quickAddInputKey),
-        'Review portfolio showcase',
+      // Single large ProductShowcase window on /: switch across List, Board, Schedules, Goals.
+      expect(find.byKey(TasksProductShowcase.windowKey), findsOneWidget);
+      expect(
+        find.byKey(TasksProductShowcase.viewKey(TasksShowcaseTab.list)),
+        findsOneWidget,
       );
-      await tester.tap(find.byKey(InteractiveFeaturePreview.quickAddButtonKey));
+      await tester.tap(
+        find.byKey(TasksProductShowcase.tabKey(TasksShowcaseTab.board)),
+      );
       await tester.pumpAndSettle();
-      expect(find.text('Review portfolio showcase'), findsOneWidget);
+      expect(
+        find.byKey(TasksProductShowcase.viewKey(TasksShowcaseTab.board)),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(TasksProductShowcase.tabKey(TasksShowcaseTab.schedules)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(TasksProductShowcase.viewKey(TasksShowcaseTab.schedules)),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(TasksProductShowcase.tabKey(TasksShowcaseTab.goals)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(TasksProductShowcase.viewKey(TasksShowcaseTab.goals)),
+        findsOneWidget,
+      );
 
       // Navigate to /overview and verify sub-tabs & progressive simplicity story.
       await tester.tap(
@@ -1460,7 +1482,7 @@ void main() {
       }
     });
 
-    testWidgets('Landing / has strictly 1 hero primary CTA and rich visuals across 340px to 1440px in Light and Dark themes', (
+    testWidgets('Landing / has strictly 1 hero primary CTA, zero hero eyebrow badges, 5 airy sections, and zero overflow across 340px to 1440px in Light and Dark themes', (
       WidgetTester tester,
     ) async {
       const List<Size> viewports = <Size>[
@@ -1496,12 +1518,23 @@ void main() {
 
           expect(find.byType(AsodyaPublicShell), findsOneWidget);
           expect(find.byKey(TasksHomeView.heroSectionKey), findsOneWidget);
+          expect(find.byKey(TasksHomeView.heroHeadlineKey), findsOneWidget);
           expect(find.byKey(TasksHomeView.primaryCtaKey), findsOneWidget);
-          expect(find.byType(HeroWorkspaceShowcaseVisual), findsOneWidget);
-          expect(find.byType(HierarchyKanbanVisual), findsOneWidget);
-          expect(find.byType(ScheduleRolesGoalsVisual), findsOneWidget);
-          expect(find.byType(EcosystemBentoGrid), findsOneWidget);
-          expect(find.byType(TasksCyber3dIcon), findsWidgets);
+          expect(find.byType(TasksProductShowcase), findsOneWidget);
+          expect(find.byType(TasksInstallStrip), findsOneWidget);
+          expect(find.byType(TasksEditorialCard), findsNWidgets(5));
+          expect(find.byType(TasksCyber3dIcon), findsNWidgets(5));
+          expect(find.byType(AsodyaFloatingAvatar), findsNothing);
+
+          // Zero eyebrow badge clutter in hero and strictly 1 primary CTA.
+          final int heroBadges = find
+              .descendant(
+                of: find.byKey(TasksHomeView.heroSectionKey),
+                matching: find.byType(AsodyaBadge),
+              )
+              .evaluate()
+              .length;
+          expect(heroBadges, 0);
 
           final int heroCtas = find
               .descendant(
@@ -1512,16 +1545,110 @@ void main() {
               .length;
           expect(heroCtas, 1);
 
-          if (viewport.width < 600) {
-            expect(find.byType(AsodyaFloatingAvatar), findsNothing);
-          } else {
-            expect(find.byType(AsodyaFloatingAvatar), findsOneWidget);
+          // Verify 4 platform install tiles & 2+3 editorial cards.
+          for (final DownloadPlatform platform in DownloadPlatform.values) {
+            expect(
+              find.byKey(TasksInstallStrip.tileKey(platform)),
+              findsOneWidget,
+            );
+          }
+          expect(find.byKey(TasksHomeView.modeTodoCardKey), findsOneWidget);
+          expect(find.byKey(TasksHomeView.modeProjectsCardKey), findsOneWidget);
+          expect(
+            find.byKey(TasksHomeView.featureSchedulesCardKey),
+            findsOneWidget,
+          );
+          expect(find.byKey(TasksHomeView.featureRolesCardKey), findsOneWidget);
+          expect(
+            find.byKey(TasksHomeView.featureAiShareCardKey),
+            findsOneWidget,
+          );
+
+          // Verify zero colored accent stripes on landing cards.
+          expect(find.byKey(AsodyaCard.accentStripeKey), findsNothing);
+
+          // Switch showcase tabs across List -> Board -> Schedules -> Goals
+          // on both narrow mobile (320px) and desktop without overflow.
+          for (final TasksShowcaseTab tab in TasksShowcaseTab.values) {
+            final Finder tabFinder = find.byKey(TasksProductShowcase.tabKey(tab));
+            await tester.ensureVisible(tabFinder);
+            await tester.tap(tabFinder);
+            await tester.pumpAndSettle();
+            expect(
+              find.byKey(TasksProductShowcase.viewKey(tab)),
+              findsOneWidget,
+            );
           }
         }
       }
     });
 
-    testWidgets('/overview and /downloads render cleanly at 340px, 768px, and 1440px', (
+    testWidgets('TasksHomeView and TasksOverviewView have zero overflow even at 320px narrow phone width in Light and Dark themes', (
+      WidgetTester tester,
+    ) async {
+      _setViewport(tester, const Size(320, 640));
+      for (final ThemeMode mode in <ThemeMode>[
+        ThemeMode.light,
+        ThemeMode.dark,
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey<String>('narrow_home_${mode.name}'),
+            theme: AsodyaTheme.light(),
+            darkTheme: AsodyaTheme.dark(),
+            themeMode: mode,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(AsodyaSpacing.lg),
+                child: TasksHomeView(
+                  isSignedIn: false,
+                  onPrimaryCta: () {},
+                  onNavigateRoute: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        for (final TasksShowcaseTab tab in TasksShowcaseTab.values) {
+          final Finder tabFinder = find.byKey(TasksProductShowcase.tabKey(tab));
+          await tester.ensureVisible(tabFinder);
+          await tester.tap(tabFinder);
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(TasksProductShowcase.viewKey(tab)),
+            findsOneWidget,
+          );
+        }
+
+        for (final String subTab in <String>['features', 'workflow', 'api']) {
+          await tester.pumpWidget(
+            MaterialApp(
+              key: ValueKey<String>('narrow_overview_${mode.name}_$subTab'),
+              theme: AsodyaTheme.light(),
+              darkTheme: AsodyaTheme.dark(),
+              themeMode: mode,
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(AsodyaSpacing.lg),
+                  child: TasksOverviewView(
+                    activeSubTab: subTab,
+                    settings: const AppSettings(),
+                    isSignedIn: false,
+                    onPrimaryCta: () {},
+                    onOpenUri: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+      }
+    });
+
+    testWidgets('/overview (Features, Workflow, API) and /downloads render cleanly at 340px, 768px, and 1440px', (
       WidgetTester tester,
     ) async {
       const List<Size> viewports = <Size>[
@@ -1530,7 +1657,12 @@ void main() {
         Size(1440, 900),
       ];
 
-      for (final String route in <String>['/overview', '/downloads']) {
+      for (final String route in <String>[
+        '/overview',
+        '/overview/workflow',
+        '/overview/api',
+        '/downloads',
+      ]) {
         for (final Size viewport in viewports) {
           _setViewport(tester, viewport);
           final TasksAppContainer container = _buildContainer();
@@ -1547,6 +1679,9 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byType(AsodyaPublicShell), findsOneWidget);
+          if (route.startsWith('/overview')) {
+            expect(find.byKey(AsodyaCard.accentStripeKey), findsNothing);
+          }
         }
       }
     });
