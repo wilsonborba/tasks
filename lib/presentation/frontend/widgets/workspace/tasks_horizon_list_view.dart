@@ -252,8 +252,6 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                             value: '$openCount',
                             hint: 'Active items',
                             icon: showIcon ? AsodyaIcons.target : null,
-                            accentEdge: AsodyaAccentEdge.left,
-                            accentColor: tokens.brandCyan,
                             maxWidth: null,
                             onTap: () => setState(() {
                               _statusFilter = _HorizonStatusFilter.open;
@@ -265,8 +263,6 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                             value: '$importantCount',
                             hint: 'Starred priority',
                             icon: showIcon ? AsodyaIcons.starFilled : null,
-                            accentEdge: AsodyaAccentEdge.left,
-                            accentColor: tokens.brandPurple,
                             maxWidth: null,
                             onTap: () => ctrl.loadSmartView(
                               SmartView.important,
@@ -278,8 +274,6 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                             value: '$completedCount',
                             hint: 'Finished',
                             icon: showIcon ? AsodyaIcons.checkCircle : null,
-                            accentEdge: AsodyaAccentEdge.left,
-                            accentColor: tokens.brandGreen,
                             maxWidth: null,
                             onTap: () => setState(() {
                               _statusFilter = _HorizonStatusFilter.completed;
@@ -291,8 +285,6 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                             value: '$goalsCount',
                             hint: 'Linked targets',
                             icon: showIcon ? AsodyaIcons.target : null,
-                            accentEdge: AsodyaAccentEdge.left,
-                            accentColor: tokens.brandPurple,
                             maxWidth: null,
                           ),
                         ],
@@ -390,8 +382,6 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                   // Quick-add bar (bounded intrinsic width).
                   AsodyaCard(
                     maxWidth: 960,
-                    accentEdge: AsodyaAccentEdge.left,
-                    accentColor: tokens.brandPurple,
                     padding: EdgeInsets.all(
                       isMobile ? AsodyaSpacing.sm : AsodyaSpacing.md,
                     ),

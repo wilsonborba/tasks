@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v1.4.0 - 2026-12-27
+
+
+### Features
+
+- Apply AS3.LAWS.v1 editorial restraint across Tasks workspace, sheets, and downloads
+- Replace Tasks hero with Task-native kinetic flow and theme-paired scenes
+- Adopt asodya_ui v0.5.0 with L1 Extruded Asodya Cube web icons and chrome controls
+- Add canonical web/install.sh Linux one-line installer (AS3.LINUX.INSTALL.01)
+- Add GitHub Actions macOS-15 Apple release workflow (.github/workflows/apple-release.yml)
+
+
 ## v1.3.0 - 2026-12-27
 
 

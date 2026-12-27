@@ -378,7 +378,7 @@ void main() {
       expect(catalog.hasAnyAvailable, isTrue);
       expect(
         catalog[DownloadPlatform.linux]?.asset?.installCommand,
-        'curl -fsSL https://api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz | tar -xz',
+        'curl -fsSL https://tasks.asodya.com/install.sh | bash',
       );
       expect(catalog[DownloadPlatform.macos]?.asset?.filename,
           'tasks-0.1.0-macos.dmg');
