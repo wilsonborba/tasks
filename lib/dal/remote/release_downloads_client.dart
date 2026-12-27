@@ -133,10 +133,46 @@ class ReleaseDownloadsClient {
     DownloadPlatform platform,
   ) async {
     final _PlatformProxySpec spec = _proxySpecs[platform]!;
+    final PlatformReleaseLookup primary = await _fetchGatewayEndpoint(
+      platform: platform,
+      metadataPath: spec.metadataPath,
+      expectedDownloadPaths: platform == DownloadPlatform.macos
+          ? <String>[
+              '/downloads/macos/installer.dmg',
+              '/downloads/macos/development.zip',
+            ]
+          : <String>[spec.downloadPath],
+      extensions: platform == DownloadPlatform.macos
+          ? const <String>['.dmg', '.zip']
+          : spec.extensions,
+      channel: spec.channel,
+    );
+    if (primary.isAvailable || platform != DownloadPlatform.macos) {
+      return primary;
+    }
+    return _fetchGatewayEndpoint(
+      platform: platform,
+      metadataPath: '/downloads/macos',
+      expectedDownloadPaths: const <String>[
+        '/downloads/macos/installer.dmg',
+        '/downloads/macos/development.zip',
+      ],
+      extensions: const <String>['.dmg', '.zip'],
+      channel: AppDistributionChannel.development,
+    );
+  }
+
+  Future<PlatformReleaseLookup> _fetchGatewayEndpoint({
+    required DownloadPlatform platform,
+    required String metadataPath,
+    required List<String> expectedDownloadPaths,
+    required List<String> extensions,
+    required AppDistributionChannel channel,
+  }) async {
     try {
       final ApiEnvelope<Map<String, dynamic>> envelope =
           await transport.getEnvelope<Map<String, dynamic>>(
-        settings.tasksApiUri(spec.metadataPath),
+        settings.tasksApiUri(metadataPath),
         (Object? raw) => raw is Map
             ? Map<String, dynamic>.from(raw)
             : const <String, dynamic>{},
@@ -156,17 +192,22 @@ class ReleaseDownloadsClient {
         );
       }
       final String downloadPath = '${data['download_path'] ?? ''}'.trim();
-      final bool pathAllowed = downloadPath == spec.downloadPath ||
-          downloadPath == '${AppSettings.tasksApiPrefix}${spec.downloadPath}';
+      final String? matchedPath = expectedDownloadPaths.cast<String?>().firstWhere(
+            (String? candidate) =>
+                candidate != null &&
+                (downloadPath == candidate ||
+                    downloadPath == '${AppSettings.tasksApiPrefix}$candidate'),
+            orElse: () => null,
+          );
       final String version = '${data['version'] ?? ''}'.trim();
       final String filename = '${data['filename'] ?? ''}'.trim();
       final Object? rawSize = data['size_bytes'];
       final int? sizeBytes = rawSize is int ? rawSize : null;
       final String sha256 = '${data['sha256'] ?? ''}'.trim().toLowerCase();
 
-      if (!pathAllowed ||
+      if (matchedPath == null ||
           !isValidVersion(version) ||
-          !isValidFilename(filename, spec.extensions) ||
+          !isValidFilename(filename, extensions) ||
           sizeBytes == null ||
           sizeBytes <= 0 ||
           !isValidSha256(sha256)) {
@@ -185,11 +226,11 @@ class ReleaseDownloadsClient {
           filename: filename,
           sizeBytes: sizeBytes,
           sha256: sha256,
-          downloadUrl: settings.tasksApiUri(spec.downloadPath),
+          downloadUrl: settings.tasksApiUri(matchedPath),
           installCommand: platform == DownloadPlatform.linux
               ? settings.linuxInstallCommand
               : null,
-          channel: spec.channel,
+          channel: channel,
         ),
       );
     } on ApiException catch (error) {
@@ -248,6 +289,10 @@ class ReleaseDownloadsClient {
           continue;
         }
         final String? sha256 = parseGitHubDigest(asset['digest'] as String?);
+        final String proxiedPath =
+            platform == DownloadPlatform.macos && lowerName.endsWith('.zip')
+                ? '/downloads/macos/development.zip'
+                : spec.downloadPath;
         return PlatformReleaseLookup(
           platform: platform,
           status: ReleaseLookupStatus.available,
@@ -256,7 +301,7 @@ class ReleaseDownloadsClient {
             version: version,
             filename: name,
             sizeBytes: sizeBytes,
-            downloadUrl: url,
+            downloadUrl: settings.tasksApiUri(proxiedPath),
             sha256: sha256,
             publishedAt: release['published_at'] as String?,
             installCommand: platform == DownloadPlatform.linux
