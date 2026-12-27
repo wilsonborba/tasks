@@ -51,6 +51,9 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
   List<TaskSummary> _filteredTasks(List<TaskSummary> source) {
     final String q = widget.searchQuery.trim().toLowerCase();
     return source.where((TaskSummary t) {
+      if (t.parentTaskId != null && t.parentTaskId!.isNotEmpty) {
+        return false;
+      }
       if (_selectedProjectId != null && t.projectId != _selectedProjectId) {
         return false;
       }

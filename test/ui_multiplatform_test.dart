@@ -518,14 +518,11 @@ class _StubTasksRepo implements TasksRepository {
     if (idx >= 0) {
       tasks[idx] = updated;
     }
+    for (final String parentKey in subtasks.keys.toList()) {
+      subtasks[parentKey]!.removeWhere((TaskSummary t) => t.id == updated.id);
+    }
     if (nextParent != null) {
-      final List<TaskSummary> list = subtasks.putIfAbsent(
-        nextParent,
-        () => <TaskSummary>[],
-      );
-      if (!list.any((TaskSummary t) => t.id == updated.id)) {
-        list.add(updated);
-      }
+      subtasks.putIfAbsent(nextParent, () => <TaskSummary>[]).add(updated);
     }
     return TaskDetail(summary: updated);
   }
@@ -3005,6 +3002,90 @@ void main() {
         await tester.pumpAndSettle();
         expect(tasksRepo.lastUpdatedTaskId, 't-2');
         expect(tasksRepo.lastUpdateRequest?.parentTaskId.value, 't-1');
+        // Moving a task into another task MUST move it out of top-level list
+        // with zero duplication on screen (appears once, strictly as subtask).
+        expect(
+          container.tasksController.tasks.any((TaskSummary t) => t.id == 't-2'),
+          isFalse,
+        );
+        expect(
+          container.tasksController
+              .subtasksFor('t-1')
+              .any((TaskSummary t) => t.id == 't-2'),
+          isTrue,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('tasks_drop_target_t-2')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(TasksHorizonListView),
+            matching: find.text('Build Kanban columns'),
+          ),
+          findsOneWidget,
+        );
+
+        // Reloading from backend (where GET /tasks returns both top-level and
+        // subtask rows) MUST keep t-2 strictly under t-1 with zero duplication.
+        await container.tasksController.loadSmartView(SmartView.all);
+        await tester.pumpAndSettle();
+        expect(
+          container.tasksController.tasks.any((TaskSummary t) => t.id == 't-2'),
+          isFalse,
+        );
+        expect(
+          container.tasksController
+              .subtasksFor('t-1')
+              .any((TaskSummary t) => t.id == 't-2'),
+          isTrue,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('tasks_drop_target_t-2')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(TasksHorizonListView),
+            matching: find.text('Build Kanban columns'),
+          ),
+          findsOneWidget,
+        );
+
+        // Moving subtask back out to top-level via TaskDetailInspector removes
+        // it from t-1's subtasks and restores it once in the top-level list.
+        await tester.tap(
+          find.descendant(
+            of: find.byType(TasksHorizonListView),
+            matching: find.text('Build Kanban columns'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(TaskDetailInspector.parentTaskDropdownKey),
+        );
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(TaskDetailInspector.parentTaskDropdownKey),
+            matching: find.byType(DropdownButtonFormField<String?>),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('None (top-level task)').last);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(TaskDetailInspector.saveButtonKey));
+        await tester.tap(find.byKey(TaskDetailInspector.saveButtonKey));
+        await tester.pumpAndSettle();
+        expect(
+          container.tasksController.tasks.any((TaskSummary t) => t.id == 't-2'),
+          isTrue,
+        );
+        expect(
+          container.tasksController
+              .subtasksFor('t-1')
+              .any((TaskSummary t) => t.id == 't-2'),
+          isFalse,
+        );
       },
     );
 

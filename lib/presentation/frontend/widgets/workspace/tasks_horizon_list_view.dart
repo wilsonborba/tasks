@@ -83,10 +83,20 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
     super.dispose();
   }
 
-  List<TaskSummary> _applyFilters(List<TaskSummary> source) {
+  List<TaskSummary> _applyFilters(
+    List<TaskSummary> source,
+    TasksController ctrl,
+  ) {
     final String q = widget.searchQuery.trim().toLowerCase();
     return source
         .where((TaskSummary t) {
+          if (t.parentTaskId != null && t.parentTaskId!.isNotEmpty) {
+            return false;
+          }
+          if (widget.filterWorkspaceId != null &&
+              t.workspaceId != widget.filterWorkspaceId) {
+            return false;
+          }
           if (_statusFilter == _HorizonStatusFilter.open && t.isCompleted) {
             return false;
           }
@@ -97,7 +107,13 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
           if (q.isNotEmpty) {
             final String hay =
                 '${t.title} ${t.taskKey ?? ''} ${t.ownerAppId}'.toLowerCase();
-            if (!hay.contains(q)) {
+            final bool childMatches = ctrl.subtasksFor(t.id).any(
+                  (TaskSummary sub) =>
+                      '${sub.title} ${sub.taskKey ?? ''} ${sub.ownerAppId}'
+                          .toLowerCase()
+                          .contains(q),
+                );
+            if (!hay.contains(q) && !childMatches) {
               return false;
             }
           }
@@ -352,8 +368,12 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                 activeHorizon,
                 DateTime.now().toUtc(),
               );
-        final List<TaskSummary> allTasks = ctrl.tasks;
-        final List<TaskSummary> filtered = _applyFilters(allTasks);
+        final List<TaskSummary> allTasks = widget.filterWorkspaceId == null
+            ? ctrl.tasks
+            : ctrl.tasks
+                .where((TaskSummary t) => t.workspaceId == widget.filterWorkspaceId)
+                .toList(growable: false);
+        final List<TaskSummary> filtered = _applyFilters(allTasks, ctrl);
         final int totalPages =
             filtered.isEmpty ? 1 : ((filtered.length - 1) ~/ _pageSize) + 1;
         final int safePage = _page.clamp(0, totalPages - 1);
@@ -650,7 +670,17 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                   else ...<Widget>[
                     for (final TaskSummary task in paged) ...<Widget>[
                       _buildDraggableTaskRow(context, tokens, ctrl, task),
-                      if (_expandedSubtasks.contains(task.id))
+                      if (_expandedSubtasks.contains(task.id) ||
+                          (widget.searchQuery.trim().isNotEmpty &&
+                              ctrl.subtasksFor(task.id).any(
+                                    (TaskSummary sub) => sub.title
+                                        .toLowerCase()
+                                        .contains(
+                                          widget.searchQuery
+                                              .trim()
+                                              .toLowerCase(),
+                                        ),
+                                  )))
                         Padding(
                           padding: const EdgeInsets.only(
                             left: AsodyaSpacing.xl,

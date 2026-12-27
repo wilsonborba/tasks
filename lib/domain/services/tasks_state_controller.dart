@@ -422,6 +422,17 @@ class TasksController extends ChangeNotifier {
   String? _errorMessage;
 
   List<TaskSummary> get tasks => _tasks;
+  List<TaskSummary> get allLoadedTasks {
+    final Map<String, TaskSummary> byId = <String, TaskSummary>{
+      for (final TaskSummary t in _tasks) t.id: t,
+    };
+    for (final List<TaskSummary> group in _subtasksByParent.values) {
+      for (final TaskSummary sub in group) {
+        byId[sub.id] = sub;
+      }
+    }
+    return List<TaskSummary>.unmodifiable(byId.values);
+  }
   List<TaskSummary> get suggestions => _suggestions;
   TaskDetail? get selectedTask => _selectedTask;
   TaskScheduleState? get selectedSchedule => _selectedSchedule;
@@ -507,6 +518,13 @@ class TasksController extends ChangeNotifier {
         ? await _repository.listWorkspaceTasks(workspaceId, query)
         : await _repository.listUnifiedTasks(query);
     _subtasksByParent[parentTaskId] = List<TaskSummary>.unmodifiable(page.items);
+    if (page.items.isNotEmpty) {
+      final Set<String> childIds =
+          page.items.map((TaskSummary t) => t.id).toSet();
+      _tasks = List<TaskSummary>.unmodifiable(
+        _tasks.where((TaskSummary t) => !childIds.contains(t.id)),
+      );
+    }
     notifyListeners();
     return _subtasksByParent[parentTaskId]!;
   }
@@ -737,9 +755,38 @@ class TasksController extends ChangeNotifier {
       final TaskPage page = workspaceId != null
           ? await _repository.listWorkspaceTasks(workspaceId, query)
           : await _repository.listUnifiedTasks(query);
-      _tasks = List<TaskSummary>.unmodifiable(
-        append ? <TaskSummary>[..._tasks, ...page.items] : page.items,
-      );
+      final List<TaskSummary> topLevel = append
+          ? List<TaskSummary>.from(_tasks)
+          : <TaskSummary>[];
+      final Set<String> topLevelIds =
+          topLevel.map((TaskSummary item) => item.id).toSet();
+      if (!append) {
+        _subtasksByParent.clear();
+      }
+      for (final TaskSummary item in page.items) {
+        final String? pid =
+            (item.parentTaskId != null && item.parentTaskId!.isNotEmpty)
+                ? item.parentTaskId
+                : null;
+        if (pid != null) {
+          topLevel.removeWhere((TaskSummary existing) => existing.id == item.id);
+          topLevelIds.remove(item.id);
+          final List<TaskSummary> group = List<TaskSummary>.from(
+            _subtasksByParent[pid] ?? const <TaskSummary>[],
+          );
+          final int existingIdx =
+              group.indexWhere((TaskSummary sub) => sub.id == item.id);
+          if (existingIdx >= 0) {
+            group[existingIdx] = item;
+          } else {
+            group.add(item);
+          }
+          _subtasksByParent[pid] = List<TaskSummary>.unmodifiable(group);
+        } else if (topLevelIds.add(item.id)) {
+          topLevel.add(item);
+        }
+      }
+      _tasks = List<TaskSummary>.unmodifiable(topLevel);
       _suggestions = List<TaskSummary>.unmodifiable(
         page.suggestions ?? const <TaskSummary>[],
       );
@@ -770,23 +817,51 @@ class TasksController extends ChangeNotifier {
   }
 
   void _replaceTaskSummary(TaskSummary summary) {
-    final int idx = _tasks.indexWhere((TaskSummary item) => item.id == summary.id);
-    if (idx >= 0) {
-      final List<TaskSummary> copy = List<TaskSummary>.from(_tasks);
-      copy[idx] = summary;
-      _tasks = List<TaskSummary>.unmodifiable(copy);
+    final String? parentId =
+        (summary.parentTaskId != null && summary.parentTaskId!.isNotEmpty)
+            ? summary.parentTaskId
+            : null;
+
+    // Remove this task from any previous parent's subtask cache.
+    for (final String existingParentId in _subtasksByParent.keys.toList()) {
+      if (existingParentId == parentId) {
+        continue;
+      }
+      final List<TaskSummary> existing = _subtasksByParent[existingParentId]!;
+      if (existing.any((TaskSummary item) => item.id == summary.id)) {
+        _subtasksByParent[existingParentId] = List<TaskSummary>.unmodifiable(
+          existing.where((TaskSummary item) => item.id != summary.id),
+        );
+      }
     }
-    if (summary.parentTaskId != null &&
-        _subtasksByParent.containsKey(summary.parentTaskId)) {
-      final List<TaskSummary> children =
-          List<TaskSummary>.from(_subtasksByParent[summary.parentTaskId]!);
+
+    if (parentId != null) {
+      // Moved under a parent task: remove from top-level list and upsert under parent.
+      _tasks = List<TaskSummary>.unmodifiable(
+        _tasks.where((TaskSummary item) => item.id != summary.id),
+      );
+      final List<TaskSummary> children = List<TaskSummary>.from(
+        _subtasksByParent[parentId] ?? const <TaskSummary>[],
+      );
       final int childIdx =
           children.indexWhere((TaskSummary item) => item.id == summary.id);
       if (childIdx >= 0) {
         children[childIdx] = summary;
-        _subtasksByParent[summary.parentTaskId!] =
-            List<TaskSummary>.unmodifiable(children);
+      } else {
+        children.add(summary);
       }
+      _subtasksByParent[parentId] = List<TaskSummary>.unmodifiable(children);
+    } else {
+      // Top-level task (or moved out of a parent back to top-level).
+      final List<TaskSummary> copy = List<TaskSummary>.from(_tasks);
+      final int idx =
+          copy.indexWhere((TaskSummary item) => item.id == summary.id);
+      if (idx >= 0) {
+        copy[idx] = summary;
+      } else {
+        copy.insert(0, summary);
+      }
+      _tasks = List<TaskSummary>.unmodifiable(copy);
     }
   }
 }
