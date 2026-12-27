@@ -318,6 +318,7 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
       showDownloads: true,
       showAbout: true,
       showContact: true,
+      showThemeToggleInTopBar: true,
       showFooter: true,
       subTabs: subTabs,
       activeSubTabId: route.subTab ?? 'features',

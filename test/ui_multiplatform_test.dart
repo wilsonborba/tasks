@@ -190,7 +190,7 @@ class _StubAuthRepo implements AuthRepository {
               'https://api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz',
             ),
             installCommand:
-                'curl -fsSL https://api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz | tar -xz',
+                'curl -fsSL https://tasks.asodya.com/install.sh | bash',
           ),
         ),
         DownloadPlatform.macos: PlatformReleaseLookup(
@@ -1461,6 +1461,11 @@ void main() {
           isFalse,
           reason: 'Forbidden em/en dash found in ${file.path}',
         );
+        expect(
+          src.contains('tar -xz'),
+          isFalse,
+          reason: 'Forbidden raw tar -xz command found in ${file.path}',
+        );
         for (final String hex in forbiddenOrangeHex) {
           expect(
             src.toUpperCase().contains(hex),
@@ -1887,10 +1892,21 @@ void main() {
               (Widget w) =>
                   w is SelectableText &&
                   (w.data ?? '').contains(
+                    'curl -fsSL https://tasks.asodya.com/install.sh | bash',
+                  ),
+            ),
+            findsOneWidget,
+          );
+          expect(find.textContaining('tar -xz'), findsNothing);
+          expect(
+            find.byWidgetPredicate(
+              (Widget w) =>
+                  w is SelectableText &&
+                  (w.data ?? '').contains(
                     'api.asodya.com/apps/tasks/v1/downloads/linux-x64/tar.gz',
                   ),
             ),
-            findsWidgets,
+            findsNothing,
           );
 
           if (viewport.width == 1280 && mode == ThemeMode.light) {
@@ -1930,6 +1946,7 @@ void main() {
     ) async {
       expect(Directory('assets').existsSync(), isFalse);
       for (final String path in <String>[
+        'web/install.sh',
         'web/favicon.png',
         'web/icons/Icon-192.png',
         'web/icons/Icon-512.png',

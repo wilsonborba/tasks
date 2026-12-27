@@ -51,11 +51,15 @@ jobs:
         run: |
           set -euo pipefail
           APP_PATH="build/macos/Build/Products/Release/Tasks.app"
+          if [[ ! -d "$APP_PATH" ]]; then
+            APP_PATH="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -n 1)"
+          fi
           test -d "$APP_PATH"
+          APP_NAME="$(basename "$APP_PATH")"
           STAGE=".cache/dmg-stage"
           rm -rf "$STAGE"
           mkdir -p "$STAGE"
-          ditto "$APP_PATH" "$STAGE/Tasks.app"
+          ditto "$APP_PATH" "$STAGE/$APP_NAME"
           ln -s /Applications "$STAGE/Applications"
           hdiutil create -volname "Tasks" -srcfolder "$STAGE" -ov -format UDZO dist/tasks-macos-universal.dmg
           hdiutil verify dist/tasks-macos-universal.dmg
@@ -69,11 +73,15 @@ jobs:
         run: |
           set -euo pipefail
           IOS_APP="build/ios/iphoneos/Runner.app"
+          if [[ ! -d "$IOS_APP" ]]; then
+            IOS_APP="$(find build/ios/iphoneos -maxdepth 1 -name '*.app' | head -n 1)"
+          fi
           test -d "$IOS_APP"
+          IOS_APP_NAME="$(basename "$IOS_APP")"
           STAGE=".cache/ipa-stage"
           rm -rf "$STAGE"
           mkdir -p "$STAGE/Payload"
-          ditto "$IOS_APP" "$STAGE/Payload/Runner.app"
+          ditto "$IOS_APP" "$STAGE/Payload/$IOS_APP_NAME"
           (cd "$STAGE" && zip -qry "$GITHUB_WORKSPACE/dist/tasks-ios-unsigned.ipa" Payload)
           rm -rf "$STAGE"
 
