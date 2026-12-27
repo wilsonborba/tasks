@@ -1,16 +1,19 @@
-/// Rich visual showcase components for the `tasks.asodya.com` public landing
-/// page and overview storytelling (`AS3.RULE.01`, `AS3.RULE.02`, `AS3.3D.FINAL`).
+/// Airy editorial showcase components for `tasks.asodya.com` (`AS3.RULE.01`,
+/// `AS3.RULE.02`, `AS3.3D.FINAL`).
 library;
 
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
-/// Sculptural Cyberpunk 3D icon badge paired to the active theme brightness.
+import '../../../../domain/models/auth_models.dart';
+import '../../handlers/tasks_ui_formatters.dart';
+
+/// Sculptural Cyberpunk 3D icon paired to the active theme brightness.
 class TasksCyber3dIcon extends StatelessWidget {
   const TasksCyber3dIcon(
     this.iconId, {
     super.key,
-    this.size = 40.0,
+    this.size = 44.0,
     this.semanticLabel,
   });
 
@@ -38,180 +41,1021 @@ class TasksCyber3dIcon extends StatelessWidget {
   }
 }
 
-/// Hero visual pairing a realistic Tasks workspace preview card with a
-/// transparent floating 3D character on tablet/desktop viewports (`>= 600px`,
-/// hidden in minimal 3D mode or on compact mobile `< 600px` per `C3D5_asodya`).
-class HeroWorkspaceShowcaseVisual extends StatelessWidget {
-  const HeroWorkspaceShowcaseVisual({
+/// Editorial section heading rendered directly on the calm L0 canvas.
+class TasksEditorialSectionHeader extends StatelessWidget {
+  const TasksEditorialSectionHeader({
     super.key,
-    required this.showFloatingCast,
+    required this.title,
+    this.lead,
+    this.actionLabel,
+    this.onAction,
+    this.actionKey,
   });
 
-  final bool showFloatingCast;
+  final String title;
+  final String? lead;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final Key? actionKey;
 
   @override
   Widget build(BuildContext context) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
     final TextTheme textTheme = Theme.of(context).textTheme;
+    final bool isPhone =
+        AsodyaSpacing.isMobile(MediaQuery.sizeOf(context).width);
 
-    final Widget previewCard = AsodyaCard(
-      maxWidth: 520,
-      accentEdge: AsodyaAccentEdge.top,
-      accentColor: tokens.brandPurple,
-      padding: const EdgeInsets.all(AsodyaSpacing.lg),
+    final Widget heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: textTheme.headlineMedium?.copyWith(
+              fontSize: isPhone ? 24 : 28,
+              color: tokens.inkPrimary,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+            ),
+          ),
+        ),
+        if (lead != null && lead!.trim().isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Text(
+              lead!,
+              style: textTheme.bodyLarge?.copyWith(
+                fontSize: isPhone ? 15 : 17,
+                color: tokens.inkMuted,
+                height: 1.5,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+
+    if (actionLabel == null || onAction == null) {
+      return heading;
+    }
+
+    final Widget actionLink = _EditorialTextLink(
+      key: actionKey,
+      label: actionLabel!,
+      onTap: onAction!,
+    );
+
+    if (isPhone) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          heading,
+          const SizedBox(height: 14),
+          actionLink,
+        ],
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: <Widget>[
+        Expanded(child: heading),
+        const SizedBox(width: AsodyaSpacing.lg),
+        actionLink,
+      ],
+    );
+  }
+}
+
+class _EditorialTextLink extends StatefulWidget {
+  const _EditorialTextLink({
+    super.key,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_EditorialTextLink> createState() => _EditorialTextLinkState();
+}
+
+class _EditorialTextLinkState extends State<_EditorialTextLink> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
+    final Color linkColor =
+        tokens.brightness == Brightness.dark
+            ? tokens.brandGreen
+            : tokens.brandPurple;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                widget.label,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: linkColor,
+                  fontWeight: FontWeight.w600,
+                  decoration:
+                      _hovered ? TextDecoration.underline : TextDecoration.none,
+                  decorationColor: linkColor,
+                ),
+              ),
+              const SizedBox(width: 6),
+              AsodyaIcon(
+                AsodyaIcons.arrowRight,
+                size: 14,
+                color: linkColor,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// View tabs inside the single large interactive [TasksProductShowcase] window.
+enum TasksShowcaseTab {
+  list('List'),
+  board('Board'),
+  schedules('Schedules'),
+  goals('Goals');
+
+  const TasksShowcaseTab(this.label);
+
+  final String label;
+}
+
+class _ShowcaseTaskItem {
+  _ShowcaseTaskItem({
+    required this.title,
+    required this.role,
+    required this.dueTime,
+    required this.dotKind,
+    this.completed = false,
+  });
+
+  final String title;
+  final String role;
+  final String dueTime;
+  final _RoleDotKind dotKind;
+  bool completed;
+}
+
+enum _RoleDotKind { purple, cyan, green }
+
+/// Single wide interactive desktop app window (`maxWidth: 1120`) inspired by
+/// Annotations, Jira, and Linear. Switches cleanly across `List`, `Board`,
+/// `Schedules`, and `Goals` with zero nested border clutter.
+class TasksProductShowcase extends StatefulWidget {
+  const TasksProductShowcase({super.key});
+
+  static const Key windowKey = ValueKey<String>('tasks_showcase_window');
+
+  static Key tabKey(TasksShowcaseTab tab) =>
+      ValueKey<String>('tasks_showcase_tab_${tab.name}');
+
+  static Key viewKey(TasksShowcaseTab tab) =>
+      ValueKey<String>('tasks_showcase_view_${tab.name}');
+
+  @override
+  State<TasksProductShowcase> createState() => _TasksProductShowcaseState();
+}
+
+class _TasksProductShowcaseState extends State<TasksProductShowcase> {
+  TasksShowcaseTab _activeTab = TasksShowcaseTab.list;
+
+  final List<_ShowcaseTaskItem> _todayItems = <_ShowcaseTaskItem>[
+    _ShowcaseTaskItem(
+      title: 'Finalize Q1 release checklist',
+      role: 'Worker',
+      dueTime: '09:30',
+      dotKind: _RoleDotKind.purple,
+    ),
+    _ShowcaseTaskItem(
+      title: 'Review Annotations draft queue',
+      role: 'Worker',
+      dueTime: '11:00',
+      dotKind: _RoleDotKind.cyan,
+    ),
+    _ShowcaseTaskItem(
+      title: 'Evening 8 km endurance run',
+      role: 'Sportsman',
+      dueTime: '18:00',
+      dotKind: _RoleDotKind.green,
+    ),
+    _ShowcaseTaskItem(
+      title: 'Book weekend family dinner',
+      role: 'Personal',
+      dueTime: 'Done',
+      dotKind: _RoleDotKind.purple,
+      completed: true,
+    ),
+  ];
+
+  Color _dotColor(_RoleDotKind kind, AsodyaColorTokens tokens) {
+    switch (kind) {
+      case _RoleDotKind.purple:
+        return tokens.brandPurple;
+      case _RoleDotKind.cyan:
+        return tokens.brandCyan;
+      case _RoleDotKind.green:
+        return tokens.brandGreen;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AsodyaThemeExtension ext = AsodyaThemeExtension.of(context);
+    final AsodyaColorTokens tokens = ext.colors;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1120),
+        child: Container(
+          key: TasksProductShowcase.windowKey,
+          decoration: BoxDecoration(
+            color: tokens.surfaceL1,
+            borderRadius: AsodyaRadius.cardBorder,
+            border: Border.all(color: tokens.border),
+            boxShadow: ext.isDark
+                ? null
+                : <BoxShadow>[
+                    BoxShadow(
+                      color:
+                          AsodyaColors.obsidianBlack.withValues(alpha: 0.05),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints box) {
+              final double width = box.maxWidth.isFinite
+                  ? box.maxWidth
+                  : MediaQuery.sizeOf(context).width;
+              final bool compact = width < 600;
+              final bool showSidebar = width >= 680;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  _buildWindowBar(context, tokens, textTheme, compact),
+                  Divider(height: 1, thickness: 1, color: tokens.border),
+                  if (!showSidebar)
+                    Padding(
+                      padding: EdgeInsets.all(
+                        compact ? AsodyaSpacing.lg : AsodyaSpacing.xl,
+                      ),
+                      child: _buildActiveView(
+                        context,
+                        tokens,
+                        textTheme,
+                        compact: compact,
+                      ),
+                    )
+                  else
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          _buildSidebarRail(context, tokens, textTheme),
+                          VerticalDivider(
+                            width: 1,
+                            thickness: 1,
+                            color: tokens.border,
+                          ),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.all(AsodyaSpacing.xl),
+                              child: _buildActiveView(
+                                context,
+                                tokens,
+                                textTheme,
+                                compact: false,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWindowBar(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+    bool compact,
+  ) {
+    final Widget brandRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        const AsodyaLogo(AsodyaAppId.tasks, size: 18),
+        const SizedBox(width: AsodyaSpacing.sm),
+        Text(
+          'Tasks',
+          style: textTheme.titleSmall?.copyWith(
+            color: tokens.inkPrimary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+
+    final Widget switcher = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (final TasksShowcaseTab tab in TasksShowcaseTab.values)
+            _ShowcaseSwitcherTab(
+              key: TasksProductShowcase.tabKey(tab),
+              label: tab.label,
+              selected: _activeTab == tab,
+              onTap: () => setState(() => _activeTab = tab),
+            ),
+        ],
+      ),
+    );
+
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AsodyaSpacing.lg,
+          AsodyaSpacing.md,
+          AsodyaSpacing.lg,
+          0,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            brandRow,
+            const SizedBox(height: AsodyaSpacing.sm),
+            switcher,
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AsodyaSpacing.xl),
+      child: Row(
+        children: <Widget>[
+          brandRow,
+          const Spacer(),
+          switcher,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidebarRail(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+  ) {
+    const List<(String, AsodyaIconData, TasksShowcaseTab)> items =
+        <(String, AsodyaIconData, TasksShowcaseTab)>[
+      ('Today', AsodyaIcons.checkCircle, TasksShowcaseTab.list),
+      ('Projects', AsodyaIcons.kanban, TasksShowcaseTab.board),
+      ('Schedules', AsodyaIcons.calendar, TasksShowcaseTab.schedules),
+      ('Goals', AsodyaIcons.target, TasksShowcaseTab.goals),
+    ];
+
+    return Container(
+      width: 164,
+      color: tokens.surfaceL2.withValues(alpha: 0.45),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AsodyaSpacing.md,
+        vertical: AsodyaSpacing.lg,
+      ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (final (String label, AsodyaIconData icon, TasksShowcaseTab tab)
+              in items) ...<Widget>[
+            InkWell(
+              onTap: () => setState(() => _activeTab = tab),
+              borderRadius: AsodyaRadius.controlBorder,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AsodyaSpacing.md,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: _activeTab == tab
+                      ? tokens.surfaceL1
+                      : Colors.transparent,
+                  borderRadius: AsodyaRadius.controlBorder,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    AsodyaIcon(
+                      icon,
+                      size: 15,
+                      color: _activeTab == tab
+                          ? tokens.brandPurple
+                          : tokens.inkMuted,
+                    ),
+                    const SizedBox(width: AsodyaSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelLarge?.copyWith(
+                          color: _activeTab == tab
+                              ? tokens.inkPrimary
+                              : tokens.inkMuted,
+                          fontWeight: _activeTab == tab
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActiveView(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme, {
+    required bool compact,
+  }) {
+    switch (_activeTab) {
+      case TasksShowcaseTab.list:
+        return _buildListPreview(context, tokens, textTheme, compact: compact);
+      case TasksShowcaseTab.board:
+        return _buildBoardPreview(context, tokens, textTheme, compact: compact);
+      case TasksShowcaseTab.schedules:
+        return _buildSchedulesPreview(context, tokens, textTheme);
+      case TasksShowcaseTab.goals:
+        return _buildGoalsPreview(context, tokens, textTheme);
+    }
+  }
+
+  Widget _buildListPreview(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme, {
+    required bool compact,
+  }) {
+    return Column(
+      key: TasksProductShowcase.viewKey(TasksShowcaseTab.list),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _previewViewHeader(
+          tokens,
+          textTheme,
+          title: 'Today',
+          meta: '${_todayItems.where((e) => !e.completed).length} open',
+        ),
+        const SizedBox(height: AsodyaSpacing.md),
+        for (int i = 0; i < _todayItems.length; i++) ...<Widget>[
+          if (i > 0) Divider(height: 1, thickness: 1, color: tokens.border),
+          InkWell(
+            onTap: () => setState(() {
+              _todayItems[i].completed = !_todayItems[i].completed;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Row(
+                children: <Widget>[
+                  AsodyaIcon(
+                    _todayItems[i].completed
+                        ? AsodyaIcons.checkCircle
+                        : AsodyaIcons.checkBox,
+                    size: 18,
+                    color: _todayItems[i].completed
+                        ? tokens.brandGreen
+                        : tokens.inkMuted,
+                  ),
+                  const SizedBox(width: AsodyaSpacing.md),
+                  Expanded(
+                    child: Text(
+                      _todayItems[i].title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: _todayItems[i].completed
+                            ? tokens.inkMuted
+                            : tokens.inkPrimary,
+                        decoration: _todayItems[i].completed
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                  ),
+                  if (!compact) ...<Widget>[
+                    const SizedBox(width: AsodyaSpacing.md),
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: _dotColor(_todayItems[i].dotKind, tokens),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _todayItems[i].role,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: AsodyaSpacing.md),
+                  Text(
+                    _todayItems[i].dueTime,
+                    style: AsodyaTypography.monoStyle(
+                      fontSize: 12,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildBoardPreview(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme, {
+    required bool compact,
+  }) {
+    final List<({
+      String name,
+      Color dot,
+      List<(String, String)> cards,
+    })> columns = <({
+      String name,
+      Color dot,
+      List<(String, String)> cards,
+    })>[
+      (
+        name: 'To Do',
+        dot: tokens.brandPurple,
+        cards: const <(String, String)>[
+          ('Add keyboard shortcuts', 'Desktop'),
+          ('Audit mobile spacing', 'UI'),
+        ],
+      ),
+      (
+        name: 'In Progress',
+        dot: tokens.brandCyan,
+        cards: const <(String, String)>[
+          ('Custom date recurrence', 'Engine'),
+          ('Public read-only route', 'API'),
+        ],
+      ),
+      (
+        name: 'Done',
+        dot: tokens.brandGreen,
+        cards: const <(String, String)>[
+          ('Wildcard SSO handoff', 'Auth'),
+          ('Signed Linux tar.gz', 'Release'),
+        ],
+      ),
+    ];
+
+    Widget buildColumn(
+      ({String name, Color dot, List<(String, String)> cards}) col,
+    ) {
+      return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           Row(
             children: <Widget>[
-              const AsodyaLogo(AsodyaAppId.tasks, size: 18),
-              const SizedBox(width: AsodyaSpacing.xs),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: col.dot,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: AsodyaSpacing.sm),
               Expanded(
                 child: Text(
-                  'Today Horizon',
+                  col.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: textTheme.titleSmall?.copyWith(
+                  style: textTheme.labelLarge?.copyWith(
                     color: tokens.inkPrimary,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-              const AsodyaBadge(
-                label: 'Synced',
-                tone: AsodyaBadgeTone.success,
-                showDot: true,
+              const SizedBox(width: AsodyaSpacing.xs),
+              Text(
+                '${col.cards.length}',
+                style: AsodyaTypography.monoStyle(
+                  fontSize: 11.5,
+                  color: tokens.inkMuted,
+                ),
               ),
-            ],
-          ),
-          const SizedBox(height: AsodyaSpacing.sm),
-          Wrap(
-            spacing: AsodyaSpacing.xs,
-            runSpacing: AsodyaSpacing.xs,
-            children: const <Widget>[
-              AsodyaBadge(
-                label: 'Today',
-                tone: AsodyaBadgeTone.info,
-                accentEdge: AsodyaAccentEdge.bottom,
-              ),
-              AsodyaBadge(label: 'Week', tone: AsodyaBadgeTone.neutral),
-              AsodyaBadge(label: 'Worker', tone: AsodyaBadgeTone.success),
-              AsodyaBadge(label: 'Sportsman', tone: AsodyaBadgeTone.neutral),
             ],
           ),
           const SizedBox(height: AsodyaSpacing.md),
-          Container(
-            padding: const EdgeInsets.all(AsodyaSpacing.sm),
-            decoration: BoxDecoration(
-              color: tokens.surfaceL2,
-              borderRadius: AsodyaRadius.controlBorder,
-              border: Border.all(color: tokens.border),
+          for (int i = 0; i < col.cards.length; i++) ...<Widget>[
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: tokens.surfaceL2,
+                borderRadius: AsodyaRadius.cardBorder,
+                border: Border.all(color: tokens.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    col.cards[i].$1,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: tokens.inkPrimary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    col.cards[i].$2,
+                    style: textTheme.labelSmall?.copyWith(
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            if (i < col.cards.length - 1)
+              const SizedBox(height: AsodyaSpacing.sm),
+          ],
+        ],
+      );
+    }
+
+    return Column(
+      key: TasksProductShowcase.viewKey(TasksShowcaseTab.board),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _previewViewHeader(
+          tokens,
+          textTheme,
+          title: 'Launch Board',
+          meta: '3 columns',
+        ),
+        const SizedBox(height: AsodyaSpacing.lg),
+        if (compact)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              for (int i = 0; i < columns.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(height: AsodyaSpacing.lg),
+                buildColumn(columns[i]),
+              ],
+            ],
+          )
+        else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              for (int i = 0; i < columns.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(width: AsodyaSpacing.lg),
+                Expanded(child: buildColumn(columns[i])),
+              ],
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSchedulesPreview(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+  ) {
+    const List<(String, String, String)> schedules = <(String, String, String)>[
+      ('Weekly sprint planning', 'Every Monday at 09:00', 'Fixed'),
+      ('Tax and compliance filings', 'Jan 20, Mar 4, Jul 26', 'Custom dates'),
+      ('Spaced review cycle', 'Day 1, 3, 7, 15, 30', 'Day loop'),
+    ];
+
+    return Column(
+      key: TasksProductShowcase.viewKey(TasksShowcaseTab.schedules),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _previewViewHeader(
+          tokens,
+          textTheme,
+          title: 'Schedules',
+          meta: 'Fixed & irregular',
+        ),
+        const SizedBox(height: AsodyaSpacing.md),
+        for (int i = 0; i < schedules.length; i++) ...<Widget>[
+          if (i > 0) Divider(height: 1, thickness: 1, color: tokens.border),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Row(
               children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        'Q1 Multi-Platform Launch',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.labelMedium?.copyWith(
+                AsodyaIcon(
+                  AsodyaIcons.calendar,
+                  size: 17,
+                  color: tokens.brandCyan,
+                ),
+                const SizedBox(width: AsodyaSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        schedules[i].$1,
+                        style: textTheme.bodyMedium?.copyWith(
                           color: tokens.inkPrimary,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                    ),
-                    Text(
-                      '82%',
-                      style: AsodyaTypography.monoStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.brandCyan,
+                      const SizedBox(height: 2),
+                      Text(
+                        schedules[i].$2,
+                        style: AsodyaTypography.monoStyle(
+                          fontSize: 12,
+                          color: tokens.inkMuted,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 6),
-                ClipRRect(
-                  borderRadius: AsodyaRadius.tagBorder,
-                  child: LinearProgressIndicator(
-                    value: 0.82,
-                    minHeight: 6,
-                    backgroundColor: tokens.surfaceL1,
-                    color: tokens.brandPurple,
+                const SizedBox(width: AsodyaSpacing.sm),
+                Text(
+                  schedules[i].$3,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: tokens.inkMuted,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: AsodyaSpacing.md),
-          const _ShowcaseTaskRow(
-            code: 'TSK-14',
-            title: 'Finalize custom recurrence rules',
-            badge: 'In Progress',
-            tone: AsodyaBadgeTone.info,
-          ),
-          const SizedBox(height: AsodyaSpacing.xs),
-          const _ShowcaseTaskRow(
-            code: 'TSK-18',
-            title: 'Review Annotations AI draft queue',
-            badge: 'AI Draft',
-            tone: AsodyaBadgeTone.caution,
-          ),
-          const SizedBox(height: AsodyaSpacing.xs),
-          const _ShowcaseTaskRow(
-            code: 'TSK-21',
-            title: 'Publish signed desktop installers',
-            badge: 'Done',
-            tone: AsodyaBadgeTone.success,
-            completed: true,
+        ],
+      ],
+    );
+  }
+
+  Widget _buildGoalsPreview(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+  ) {
+    final List<(String, String, double, Color)> goals =
+        <(String, String, double, Color)>[
+      ('Ship Tasks v3 across 5 platforms', 'Worker', 0.82, tokens.brandPurple),
+      ('Run 600 km in 2027', 'Sportsman', 0.65, tokens.brandGreen),
+      ('Finish distributed systems notes', 'Personal', 0.50, tokens.brandCyan),
+    ];
+
+    return Column(
+      key: TasksProductShowcase.viewKey(TasksShowcaseTab.goals),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _previewViewHeader(
+          tokens,
+          textTheme,
+          title: 'Goals',
+          meta: 'Linked to focus roles',
+        ),
+        const SizedBox(height: AsodyaSpacing.md),
+        for (int i = 0; i < goals.length; i++) ...<Widget>[
+          if (i > 0) Divider(height: 1, thickness: 1, color: tokens.border),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        goals[i].$1,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: tokens.inkPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AsodyaSpacing.sm),
+                    Text(
+                      goals[i].$2,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                    const SizedBox(width: AsodyaSpacing.md),
+                    Text(
+                      '${(goals[i].$3 * 100).round()}%',
+                      style: AsodyaTypography.monoStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: AsodyaRadius.tagBorder,
+                  child: LinearProgressIndicator(
+                    value: goals[i].$3,
+                    minHeight: 5,
+                    backgroundColor: tokens.surfaceL2,
+                    color: goals[i].$4,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
-      ),
+      ],
     );
+  }
 
-    if (!showFloatingCast) {
-      return previewCard;
-    }
+  Widget _previewViewHeader(
+    AsodyaColorTokens tokens,
+    TextTheme textTheme, {
+    required String title,
+    required String meta,
+  }) {
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.titleMedium?.copyWith(
+              color: tokens.inkPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(width: AsodyaSpacing.sm),
+        Flexible(
+          child: Text(
+            meta,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.right,
+            style: textTheme.bodySmall?.copyWith(color: tokens.inkMuted),
+          ),
+        ),
+      ],
+    );
+  }
+}
 
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final bool roomForCastAside = constraints.maxWidth >= 460;
-        if (!roomForCastAside) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              previewCard,
-              const SizedBox(height: AsodyaSpacing.md),
-              const Center(
-                child: AsodyaFloatingAvatar.forState(
-                  state: AsodyaVisualState.thinking,
-                  castMember: AsodyaCastMember.teenager,
-                  height: 184,
-                ),
-              ),
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            Expanded(flex: 7, child: previewCard),
-            const SizedBox(width: AsodyaSpacing.md),
-            const Expanded(
-              flex: 4,
-              child: Center(
-                child: AsodyaFloatingAvatar.forState(
-                  state: AsodyaVisualState.thinking,
-                  castMember: AsodyaCastMember.teenager,
-                  height: 228,
-                ),
+class _ShowcaseSwitcherTab extends StatelessWidget {
+  const _ShowcaseSwitcherTab({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
+    final Color indicatorColor =
+        tokens.brightness == Brightness.dark
+            ? tokens.brandGreen
+            : tokens.brandPurple;
+
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? indicatorColor : Colors.transparent,
+                width: 2,
               ),
             ),
+          ),
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              color: selected ? tokens.inkPrimary : tokens.inkMuted,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Clean 4-platform download strip matching `annotations`'s minimal install grid.
+class TasksInstallStrip extends StatelessWidget {
+  const TasksInstallStrip({
+    super.key,
+    required this.onNavigateRoute,
+  });
+
+  final ValueChanged<String> onNavigateRoute;
+
+  static Key tileKey(DownloadPlatform platform) =>
+      ValueKey<String>('tasks_home_install_${platform.name}');
+
+  static const Map<DownloadPlatform, (AsodyaIconData, String)> _meta =
+      <DownloadPlatform, (AsodyaIconData, String)>{
+    DownloadPlatform.linux: (AsodyaIcons.terminal, 'x86_64 tar.gz'),
+    DownloadPlatform.macos: (AsodyaIcons.deviceLaptop, 'macOS dmg installer'),
+    DownloadPlatform.android: (AsodyaIcons.deviceMobile, 'Direct apk package'),
+    DownloadPlatform.ios: (AsodyaIcons.deviceTablet, 'Direct ipa package'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final double width = box.maxWidth.isFinite
+            ? box.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final int columns = width >= 920
+            ? 4
+            : width >= 580
+                ? 2
+                : 1;
+        final double tileWidth =
+            (width - (columns - 1) * AsodyaSpacing.lg) / columns;
+
+        return Wrap(
+          spacing: AsodyaSpacing.lg,
+          runSpacing: AsodyaSpacing.lg,
+          children: <Widget>[
+            for (final DownloadPlatform platform in DownloadPlatform.values)
+              SizedBox(
+                width: tileWidth,
+                child: _InstallPlatformTile(
+                  key: tileKey(platform),
+                  icon: _meta[platform]!.$1,
+                  title: downloadPlatformTitle(platform),
+                  note: _meta[platform]!.$2,
+                  onTap: () => onNavigateRoute('/downloads'),
+                ),
+              ),
           ],
         );
       },
@@ -219,434 +1063,231 @@ class HeroWorkspaceShowcaseVisual extends StatelessWidget {
   }
 }
 
-class _ShowcaseTaskRow extends StatelessWidget {
-  const _ShowcaseTaskRow({
-    required this.code,
+class _InstallPlatformTile extends StatefulWidget {
+  const _InstallPlatformTile({
+    super.key,
+    required this.icon,
     required this.title,
-    required this.badge,
-    required this.tone,
-    this.completed = false,
+    required this.note,
+    required this.onTap,
   });
 
-  final String code;
+  final AsodyaIconData icon;
   final String title;
-  final String badge;
-  final AsodyaBadgeTone tone;
-  final bool completed;
+  final String note;
+  final VoidCallback onTap;
+
+  @override
+  State<_InstallPlatformTile> createState() => _InstallPlatformTileState();
+}
+
+class _InstallPlatformTileState extends State<_InstallPlatformTile> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AsodyaSpacing.sm,
-        vertical: AsodyaSpacing.xs,
-      ),
-      decoration: BoxDecoration(
-        color: tokens.surfaceL2,
-        borderRadius: AsodyaRadius.controlBorder,
-        border: Border.all(color: tokens.border),
-      ),
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final bool compact =
-              constraints.maxWidth.isFinite && constraints.maxWidth < 260;
-          return Row(
-            children: <Widget>[
-              AsodyaIcon(
-                completed ? AsodyaIcons.checkCircle : AsodyaIcons.checkBox,
-                size: 14,
-                color: completed ? tokens.brandGreen : tokens.brandCyan,
+    final AsodyaThemeExtension ext = AsodyaThemeExtension.of(context);
+    final AsodyaColorTokens tokens = ext.colors;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+
+    return Semantics(
+      button: true,
+      label: '${widget.title} ${widget.note}',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: ext.motion.effectiveFast,
+            curve: ext.motion.standardCurve,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: _hovered ? tokens.surfaceL2 : tokens.surfaceL1,
+              borderRadius: AsodyaRadius.cardBorder,
+              border: Border.all(
+                color: _hovered ? tokens.inkMuted : tokens.border,
               ),
-              if (!compact) ...<Widget>[
-                const SizedBox(width: AsodyaSpacing.xs),
-                Text(
-                  code,
-                  style: AsodyaTypography.monoStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.brandCyan,
+            ),
+            child: Row(
+              children: <Widget>[
+                AsodyaIcon(
+                  widget.icon,
+                  size: 22,
+                  color: tokens.inkPrimary,
+                ),
+                const SizedBox(width: AsodyaSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        widget.title,
+                        style: textTheme.titleSmall?.copyWith(
+                          color: tokens.inkPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.note,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
-              const SizedBox(width: AsodyaSpacing.xs),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: completed ? tokens.inkMuted : tokens.inkPrimary,
-                    decoration: completed ? TextDecoration.lineThrough : null,
-                  ),
-                ),
-              ),
-              const SizedBox(width: AsodyaSpacing.xs),
-              AsodyaBadge(label: badge, tone: tone),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Clean flat editorial card (zero colored accent stripes, zero nested boxes,
+/// zero bullet lists) matching `annotations`'s minimalist `IllustratedCard`.
+class TasksEditorialCard extends StatefulWidget {
+  const TasksEditorialCard({
+    super.key,
+    required this.iconId,
+    required this.title,
+    required this.body,
+    this.iconSize = 44,
+    this.onTap,
+  });
+
+  final AsodyaCyber3dIconId iconId;
+  final String title;
+  final String body;
+  final double iconSize;
+  final VoidCallback? onTap;
+
+  @override
+  State<TasksEditorialCard> createState() => _TasksEditorialCardState();
+}
+
+class _TasksEditorialCardState extends State<TasksEditorialCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final AsodyaThemeExtension ext = AsodyaThemeExtension.of(context);
+    final AsodyaColorTokens tokens = ext.colors;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final bool interactive = widget.onTap != null;
+
+    final Widget card = AnimatedContainer(
+      duration: ext.motion.effectiveFast,
+      curve: ext.motion.standardCurve,
+      transform: Matrix4.translationValues(
+        0,
+        interactive && _hovered ? -2 : 0,
+        0,
+      ),
+      padding: const EdgeInsets.all(28),
+      decoration: BoxDecoration(
+        color: interactive && _hovered ? tokens.surfaceL2 : tokens.surfaceL1,
+        borderRadius: AsodyaRadius.cardBorder,
+        border: Border.all(
+          color: interactive && _hovered ? tokens.inkMuted : tokens.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          TasksCyber3dIcon(
+            widget.iconId,
+            size: widget.iconSize,
+            semanticLabel: widget.title,
+          ),
+          const SizedBox(height: 20),
+          Text(
+            widget.title,
+            style: textTheme.titleLarge?.copyWith(
+              color: tokens.inkPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            widget.body,
+            style: textTheme.bodyMedium?.copyWith(
+              color: tokens.inkMuted,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (!interactive) {
+      return card;
+    }
+
+    return Semantics(
+      button: true,
+      label: widget.title,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: card,
+        ),
+      ),
+    );
+  }
+}
+
+/// Responsive row of equal-height cards on wide screens, stacked on narrow.
+class TasksEditorialCardRow extends StatelessWidget {
+  const TasksEditorialCardRow({
+    super.key,
+    required this.children,
+    this.minRowWidth = 680,
+  });
+
+  final List<Widget> children;
+  final double minRowWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final double width = box.maxWidth.isFinite
+            ? box.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        if (width < minRowWidth) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              for (int i = 0; i < children.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(height: AsodyaSpacing.lg),
+                children[i],
+              ],
             ],
           );
-        },
-      ),
-    );
-  }
-}
+        }
 
-/// Visual showcase for Progressive Simplicity: hierarchy path + Kanban preview.
-class HierarchyKanbanVisual extends StatelessWidget {
-  const HierarchyKanbanVisual({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
-    final TextTheme textTheme = Theme.of(context).textTheme;
-
-    const List<(String, String, Color)> cols = <(String, String, Color)>[
-      ('Idea', 'Offline queue spec', AsodyaColors.brandCyanDark),
-      ('To Do', 'Add role filter bar', AsodyaColors.brandPurpleDark),
-      ('In Progress', 'Verify DMG signing', AsodyaColors.brandPurpleLight),
-      ('Completed', 'Sync SSO cookies', AsodyaColors.brandGreenDark),
-    ];
-
-    return AsodyaCard(
-      maxWidth: 620,
-      accentEdge: AsodyaAccentEdge.left,
-      accentColor: tokens.brandPurple,
-      padding: const EdgeInsets.all(AsodyaSpacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Row(
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              TasksCyber3dIcon(
-                AsodyaCyber3dIconId.folder,
-                size: 38,
-                semanticLabel: 'Project hierarchy 3D icon',
-              ),
-              const SizedBox(width: AsodyaSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'Execution Hierarchy',
-                      style: textTheme.titleSmall?.copyWith(
-                        color: tokens.inkPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      'Workspace / Project / List / Task / Subtask',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AsodyaTypography.monoStyle(
-                        fontSize: 11,
-                        color: tokens.brandCyan,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AsodyaSpacing.md),
-          Wrap(
-            spacing: AsodyaSpacing.sm,
-            runSpacing: AsodyaSpacing.sm,
-            children: <Widget>[
-              for (final (String colTitle, String sample, Color accent) in cols)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 120, maxWidth: 140),
-                  child: Container(
-                    padding: const EdgeInsets.all(AsodyaSpacing.sm),
-                    decoration: BoxDecoration(
-                      color: tokens.surfaceL2,
-                      borderRadius: AsodyaRadius.controlBorder,
-                      border: Border.all(color: tokens.border),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Container(height: 3, width: 32, color: accent),
-                        const SizedBox(height: 6),
-                        Text(
-                          colTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.labelMedium?.copyWith(
-                            color: tokens.inkPrimary,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          sample,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: tokens.inkMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Visual showcase for Irregular Dates, Cycles, Life Roles, and Horizons.
-class ScheduleRolesGoalsVisual extends StatelessWidget {
-  const ScheduleRolesGoalsVisual({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
-    final TextTheme textTheme = Theme.of(context).textTheme;
-
-    return AsodyaCard(
-      maxWidth: 620,
-      accentEdge: AsodyaAccentEdge.left,
-      accentColor: tokens.brandCyan,
-      padding: const EdgeInsets.all(AsodyaSpacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              TasksCyber3dIcon(
-                AsodyaCyber3dIconId.chart,
-                size: 38,
-                semanticLabel: 'Planning analytics 3D icon',
-              ),
-              const SizedBox(width: AsodyaSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'Schedules, Roles, and Horizons',
-                      style: textTheme.titleSmall?.copyWith(
-                        color: tokens.inkPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      'Custom Dates + Rolling Cycles + Yearly Targets',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: tokens.inkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AsodyaSpacing.md),
-          Container(
-            padding: const EdgeInsets.all(AsodyaSpacing.sm),
-            decoration: BoxDecoration(
-              color: tokens.surfaceL2,
-              borderRadius: AsodyaRadius.controlBorder,
-              border: Border.all(color: tokens.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  'IRREGULAR DATES & STATIC CYCLE',
-                  style: textTheme.labelSmall?.copyWith(
-                    color: tokens.inkMuted,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: AsodyaSpacing.xs,
-                  runSpacing: AsodyaSpacing.xs,
-                  children: const <Widget>[
-                    AsodyaBadge(label: 'Jan 20', tone: AsodyaBadgeTone.info),
-                    AsodyaBadge(label: 'Mar 04', tone: AsodyaBadgeTone.info),
-                    AsodyaBadge(label: 'Jul 26', tone: AsodyaBadgeTone.info),
-                    AsodyaBadge(
-                      label: 'Cycle [1, 3, 7, 15d]',
-                      tone: AsodyaBadgeTone.success,
-                    ),
-                  ],
-                ),
+              for (int i = 0; i < children.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(width: AsodyaSpacing.lg),
+                Expanded(child: children[i]),
               ],
-            ),
-          ),
-          const SizedBox(height: AsodyaSpacing.sm),
-          Wrap(
-            spacing: AsodyaSpacing.xs,
-            runSpacing: AsodyaSpacing.xs,
-            children: const <Widget>[
-              AsodyaBadge(label: 'Worker', tone: AsodyaBadgeTone.info),
-              AsodyaBadge(label: 'Personal', tone: AsodyaBadgeTone.neutral),
-              AsodyaBadge(label: 'Sportsman', tone: AsodyaBadgeTone.success),
-              AsodyaBadge(label: 'AI Agent', tone: AsodyaBadgeTone.caution),
             ],
           ),
-          const SizedBox(height: AsodyaSpacing.sm),
-          Wrap(
-            spacing: AsodyaSpacing.xs,
-            runSpacing: AsodyaSpacing.xs,
-            children: const <Widget>[
-              AsodyaBadge(label: 'Today', tone: AsodyaBadgeTone.info),
-              AsodyaBadge(label: 'Week', tone: AsodyaBadgeTone.neutral),
-              AsodyaBadge(label: 'Month', tone: AsodyaBadgeTone.neutral),
-              AsodyaBadge(label: 'Semester', tone: AsodyaBadgeTone.neutral),
-              AsodyaBadge(label: 'Year', tone: AsodyaBadgeTone.neutral),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 4-card ecosystem bento showcasing AI drafts, public sharing, multi-app
-/// isolation, and native builds.
-class EcosystemBentoGrid extends StatelessWidget {
-  const EcosystemBentoGrid({
-    super.key,
-    required this.onNavigateRoute,
-  });
-
-  final ValueChanged<String> onNavigateRoute;
-
-  @override
-  Widget build(BuildContext context) {
-    final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
-
-    final List<({
-      String title,
-      String badge,
-      AsodyaBadgeTone badgeTone,
-      AsodyaCyber3dIconId iconId,
-      Color accent,
-      String body,
-      String? actionLabel,
-      String? route,
-    })> cards = <({
-      String title,
-      String badge,
-      AsodyaBadgeTone badgeTone,
-      AsodyaCyber3dIconId iconId,
-      Color accent,
-      String body,
-      String? actionLabel,
-      String? route,
-    })>[
-      (
-        title: 'Annotations AI Draft Handoff',
-        badge: 'AI OUTPUT',
-        badgeTone: AsodyaBadgeTone.info,
-        iconId: AsodyaCyber3dIconId.note,
-        accent: tokens.brandPurple,
-        body:
-            'Extract candidate tasks from notes in Annotations, review provenance, edit due dates, and apply safely.',
-        actionLabel: 'Explore Overview',
-        route: '/overview/features',
-      ),
-      (
-        title: 'Opt-In Public Task Sharing',
-        badge: 'Allowlist Only',
-        badgeTone: AsodyaBadgeTone.success,
-        iconId: AsodyaCyber3dIconId.shield,
-        accent: tokens.brandGreen,
-        body:
-            'Share minimal read-only /public/tasks/{slug} cards after explicit preview while accounts, roles, and notes stay private.',
-        actionLabel: 'Inspect API Contract',
-        route: '/overview/api',
-      ),
-      (
-        title: 'Multi-Workspace App Isolation',
-        badge: 'Personal & Team',
-        badgeTone: AsodyaBadgeTone.neutral,
-        iconId: AsodyaCyber3dIconId.lock,
-        accent: tokens.brandCyan,
-        body:
-            'Switch cleanly between Personal, Team, Annotations, and Certifications workspaces without mixing private roles.',
-        actionLabel: 'View Architecture',
-        route: '/overview/workflow',
-      ),
-      (
-        title: 'Native Cross-Platform Apps',
-        badge: 'Linux / macOS / Mobile',
-        badgeTone: AsodyaBadgeTone.info,
-        iconId: AsodyaCyber3dIconId.folder,
-        accent: tokens.brandPurple,
-        body:
-            'Download verified desktop and mobile packages with OS secure storage handoff and SHA-256 verification.',
-        actionLabel: 'Open Downloads',
-        route: '/downloads',
-      ),
-    ];
-
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double width = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : MediaQuery.sizeOf(context).width;
-        final bool twoCols = width >= 720;
-        final double itemWidth =
-            twoCols ? (width - AsodyaSpacing.lg) / 2 : width;
-
-        return Wrap(
-          spacing: AsodyaSpacing.lg,
-          runSpacing: AsodyaSpacing.lg,
-          children: <Widget>[
-            for (final card in cards)
-              SizedBox(
-                width: itemWidth,
-                child: AsodyaWorkspaceCard(
-                  maxWidth: null,
-                  title: card.title,
-                  preview: card.body,
-                  accentEdge: AsodyaAccentEdge.left,
-                  accentColor: card.accent,
-                  metadata: <Widget>[
-                    TasksCyber3dIcon(
-                      card.iconId,
-                      size: 24,
-                      semanticLabel: card.title,
-                    ),
-                    AsodyaBadge(
-                      label: card.badge,
-                      tone: card.badgeTone,
-                    ),
-                  ],
-                  onTap: card.route == null
-                      ? null
-                      : () => onNavigateRoute(card.route!),
-                  details: card.actionLabel == null || card.route == null
-                      ? null
-                      : Align(
-                          alignment: Alignment.centerLeft,
-                          child: AsodyaButton(
-                            label: card.actionLabel!,
-                            size: AsodyaButtonSize.small,
-                            variant: AsodyaButtonVariant.ghost,
-                            trailing: const AsodyaIcon(
-                              AsodyaIcons.arrowRight,
-                              size: 13,
-                            ),
-                            onPressed: () => onNavigateRoute(card.route!),
-                          ),
-                        ),
-                ),
-              ),
-          ],
         );
       },
     );
