@@ -116,7 +116,16 @@ class _TasksNativeEntryViewState extends State<TasksNativeEntryView> {
       _handoffMessage =
           'Confirm the match code in your browser, then select Complete Sign-In.';
     });
-    await widget.onOpenExternalUri(uri);
+    final bool opened = await widget.onOpenExternalUri(uri);
+    if (!mounted) {
+      return;
+    }
+    if (!opened) {
+      setState(() {
+        _handoffMessage =
+            'Could not open the system browser. Open a browser and try again.';
+      });
+    }
   }
 
   Future<void> _completeHandoff() async {
