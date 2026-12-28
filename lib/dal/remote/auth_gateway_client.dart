@@ -383,7 +383,7 @@ class AuthGatewayClient {
     final encrypt.Key key = encrypt.Key.fromBase64(settings.authAppContextKey);
     final encrypt.Fernet fernet = encrypt.Fernet(key);
     final encrypt.Encrypter encrypter = encrypt.Encrypter(fernet);
-    return encrypter.encrypt(jsonEncode(payload)).base64;
+    return base64Url.encode(encrypter.encrypt(jsonEncode(payload)).bytes);
   }
 
   String _resolveReturnOrigin(Uri? candidate) {
