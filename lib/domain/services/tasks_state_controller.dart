@@ -755,12 +755,21 @@ class TasksController extends ChangeNotifier {
     String taskId,
     UpdateTaskRequest request,
   ) async {
+    final String? prevWorkspaceId = _selectedTask?.id == taskId
+        ? _selectedTask!.summary.workspaceId
+        : null;
     final TaskDetail updated = await _repository.updateTask(taskId, request);
     _replaceTaskSummary(updated.summary);
     if (_selectedTask?.id == taskId) {
       _selectedTask = updated;
     }
     notifyListeners();
+    if (prevWorkspaceId != null &&
+        prevWorkspaceId != updated.summary.workspaceId) {
+      try {
+        await loadSubtasks(taskId, workspaceId: updated.summary.workspaceId);
+      } catch (_) {}
+    }
     return updated;
   }
 
