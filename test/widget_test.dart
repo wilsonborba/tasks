@@ -72,6 +72,19 @@ class _FakeAuthRepo implements AuthRepository {
       );
 
   @override
+  Future<void> savePendingNativeHandoff(
+    PendingNativeHandoff handoff, {
+    bool signUp = false,
+  }) async {}
+
+  @override
+  Future<({PendingNativeHandoff handoff, bool signUp})?>
+      readPendingNativeHandoff() async => null;
+
+  @override
+  Future<void> clearPendingNativeHandoff() async {}
+
+  @override
   Future<NativeHandoffResult> finishNativeHandoff(
     PendingNativeHandoff handoff,
   ) async =>
@@ -173,7 +186,47 @@ class _FakeWorkspacesRepo implements WorkspacesRepository {
       items.first;
 
   @override
-  Future<void> deleteWorkspace(String workspaceId) async {}
+  Future<void> deleteWorkspace(String workspaceId) async {
+    items.removeWhere((Workspace w) => w.id == workspaceId);
+  }
+
+  @override
+  Future<Project> updateProject(
+    String workspaceId,
+    String projectId,
+    UpdateProjectRequest request,
+  ) async =>
+      Project(
+        id: projectId,
+        workspaceId: workspaceId,
+        name: request.name ?? 'Updated',
+        visibility: 'private',
+        position: 0,
+        createdAt: '2026-12-27T00:00:00Z',
+        updatedAt: '2026-12-27T00:00:00Z',
+      );
+
+  @override
+  Future<void> deleteProject(String workspaceId, String projectId) async {}
+
+  @override
+  Future<TaskList> updateList(
+    String workspaceId,
+    String listId,
+    UpdateListRequest request,
+  ) async =>
+      TaskList(
+        id: listId,
+        workspaceId: workspaceId,
+        name: request.name ?? 'Updated',
+        visibility: 'private',
+        position: 0,
+        createdAt: '2026-12-27T00:00:00Z',
+        updatedAt: '2026-12-27T00:00:00Z',
+      );
+
+  @override
+  Future<void> deleteList(String workspaceId, String listId) async {}
 
   @override
   Future<List<Project>> listProjects(String workspaceId) async =>

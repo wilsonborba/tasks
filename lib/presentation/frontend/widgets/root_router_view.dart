@@ -138,6 +138,7 @@ class _TasksRootRouterViewState extends State<TasksRootRouterView> {
 
   Future<void> _handleSignOut() async {
     _userNavigatedToPublic = true;
+    await widget.preferences.clearWorkspaceState();
     await widget.authController.logout();
     if (mounted && widget.router.isWeb) {
       widget.router.navigateTo('/');

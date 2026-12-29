@@ -108,6 +108,15 @@ class Workspace {
   bool get isPersonal => kind == WorkspaceKind.personal;
   bool get isTeam => kind == WorkspaceKind.team;
 
+  /// Integration workspaces (`owner_app_id != 'tasks'` or `kind == 'app'`) and
+  /// personal workspaces are required by Asodya apps and cannot be deleted by
+  /// users or admins.
+  bool get isIntegrationProtected =>
+      isPersonal || isAppBinding || ownerAppId.trim().toLowerCase() != 'tasks';
+
+  /// Only user-created Tasks workspaces can be deleted.
+  bool get canDelete => !isIntegrationProtected;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'slug': slug,
@@ -400,6 +409,36 @@ class TaskList {
   final int position;
   final String createdAt;
   final String updatedAt;
+
+  /// True when this list is a protected personal inbox or integration-bound
+  /// default list that cannot be deleted by users or admins.
+  bool isProtected({
+    required Workspace? workspace,
+    required List<TaskList> allWorkspaceLists,
+  }) {
+    if (projectId != null && projectId!.trim().isNotEmpty) {
+      return false;
+    }
+    if (workspace == null || !workspace.isIntegrationProtected) {
+      return false;
+    }
+    final int topLevelCount = allWorkspaceLists
+        .where((TaskList l) => l.projectId == null || l.projectId!.trim().isEmpty)
+        .length;
+    if (topLevelCount <= 1) {
+      return true;
+    }
+    final String normalized = name.trim().toLowerCase();
+    if (workspace.isPersonal && normalized == 'tasks') {
+      return true;
+    }
+    if ((workspace.isAppBinding ||
+            workspace.ownerAppId.trim().toLowerCase() != 'tasks') &&
+        (normalized == 'annotations' || normalized.startsWith('annotations '))) {
+      return true;
+    }
+    return false;
+  }
 }
 
 /// Request payload for `POST /workspaces/{workspace_id}/lists`.

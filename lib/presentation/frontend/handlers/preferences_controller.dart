@@ -104,6 +104,90 @@ class PreferencesController extends ChangeNotifier {
     await _store.writeBool(AppPreferences.minimal3dModeKey, enabled);
   }
 
+  /// Reads the last saved non-secret workspace screen state so relaunches and
+  /// OS background evictions restore the exact section, workspace, and item.
+  Future<
+      ({
+        String? sectionId,
+        String? workspaceFilterId,
+        String? selectedTaskId,
+        String? selectedDraftId,
+        String? searchQuery,
+      })> readWorkspaceState() async {
+    return (
+      sectionId: await _store.readString(AppPreferences.lastSectionKey),
+      workspaceFilterId:
+          await _store.readString(AppPreferences.lastWorkspaceKey),
+      selectedTaskId: await _store.readString(AppPreferences.lastTaskIdKey),
+      selectedDraftId: await _store.readString(AppPreferences.lastDraftIdKey),
+      searchQuery: await _store.readString(AppPreferences.lastSearchQueryKey),
+    );
+  }
+
+  Future<void> saveWorkspaceState({
+    String? sectionId,
+    String? workspaceFilterId,
+    bool updateWorkspaceFilter = false,
+    String? selectedTaskId,
+    bool updateSelectedTask = false,
+    String? selectedDraftId,
+    bool updateSelectedDraft = false,
+    String? searchQuery,
+    bool updateSearchQuery = false,
+  }) async {
+    if (sectionId != null && sectionId.trim().isNotEmpty) {
+      await _store.writeString(AppPreferences.lastSectionKey, sectionId.trim());
+    }
+    if (updateWorkspaceFilter) {
+      if (workspaceFilterId == null || workspaceFilterId.trim().isEmpty) {
+        await _store.remove(AppPreferences.lastWorkspaceKey);
+      } else {
+        await _store.writeString(
+          AppPreferences.lastWorkspaceKey,
+          workspaceFilterId.trim(),
+        );
+      }
+    }
+    if (updateSelectedTask) {
+      if (selectedTaskId == null || selectedTaskId.trim().isEmpty) {
+        await _store.remove(AppPreferences.lastTaskIdKey);
+      } else {
+        await _store.writeString(
+          AppPreferences.lastTaskIdKey,
+          selectedTaskId.trim(),
+        );
+      }
+    }
+    if (updateSelectedDraft) {
+      if (selectedDraftId == null || selectedDraftId.trim().isEmpty) {
+        await _store.remove(AppPreferences.lastDraftIdKey);
+      } else {
+        await _store.writeString(
+          AppPreferences.lastDraftIdKey,
+          selectedDraftId.trim(),
+        );
+      }
+    }
+    if (updateSearchQuery) {
+      if (searchQuery == null || searchQuery.isEmpty) {
+        await _store.remove(AppPreferences.lastSearchQueryKey);
+      } else {
+        await _store.writeString(
+          AppPreferences.lastSearchQueryKey,
+          searchQuery,
+        );
+      }
+    }
+  }
+
+  Future<void> clearWorkspaceState() async {
+    await _store.remove(AppPreferences.lastSectionKey);
+    await _store.remove(AppPreferences.lastWorkspaceKey);
+    await _store.remove(AppPreferences.lastTaskIdKey);
+    await _store.remove(AppPreferences.lastDraftIdKey);
+    await _store.remove(AppPreferences.lastSearchQueryKey);
+  }
+
   static ThemeMode toThemeMode(AppThemePreference preference) {
     switch (preference) {
       case AppThemePreference.light:

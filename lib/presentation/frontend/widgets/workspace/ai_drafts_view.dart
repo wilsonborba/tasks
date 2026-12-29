@@ -242,6 +242,45 @@ class _AiDraftsViewState extends State<AiDraftsView> {
     }
   }
 
+  Future<void> _refreshDrafts() async {
+    final DraftsController ctrl = widget.draftsController;
+    if (ctrl.isLoading) {
+      return;
+    }
+    setState(() {
+      _banner = null;
+      _bannerIsError = false;
+    });
+    await ctrl.loadDrafts();
+    if (!mounted) {
+      return;
+    }
+    if (ctrl.errorMessage != null && ctrl.errorMessage!.trim().isNotEmpty) {
+      setState(() {
+        _banner = ctrl.errorMessage!.trim();
+        _bannerIsError = true;
+      });
+      return;
+    }
+    if (_loadedDetailId != null &&
+        ctrl.drafts.any((AiDraftSummary d) => d.id == _loadedDetailId)) {
+      await ctrl.openDraft(_loadedDetailId!);
+    }
+    if (!mounted) {
+      return;
+    }
+    final int pendingCount = ctrl.pendingDrafts.length;
+    final int totalCount = ctrl.drafts.length;
+    setState(() {
+      _bannerIsError = false;
+      _banner = pendingCount > 0
+          ? 'Drafts refreshed: $pendingCount pending review ($totalCount total).'
+          : (totalCount > 0
+              ? 'Up to date: 0 pending drafts ($totalCount in Applied/Discarded).'
+              : 'Up to date: 0 AI drafts found.');
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final AsodyaColorTokens tokens = AsodyaThemeExtension.of(context).colors;
@@ -298,11 +337,12 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                     bottomSpacing: AsodyaSpacing.md,
                     actions: <Widget>[
                       AsodyaButton(
-                        label: 'Refresh',
+                        label: ctrl.isLoading ? 'Refreshing...' : 'Refresh',
                         size: AsodyaButtonSize.small,
                         variant: AsodyaButtonVariant.secondary,
+                        loading: ctrl.isLoading,
                         leading: const AsodyaIcon(AsodyaIcons.refresh, size: 14),
-                        onPressed: () => ctrl.loadDrafts(),
+                        onPressed: ctrl.isLoading ? null : _refreshDrafts,
                       ),
                     ],
                     toolbar: AsodyaFilterBar<DraftStatus?>(
@@ -354,19 +394,22 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                       ],
                     ),
                   ),
-                  if (_banner != null) ...<Widget>[
+                  if (_banner != null || ctrl.errorMessage != null) ...<Widget>[
                     const SizedBox(height: AsodyaSpacing.md),
                     AsodyaBadge(
-                      label: _banner!,
-                      tone: _bannerIsError
+                      label: _banner ?? ctrl.errorMessage!,
+                      tone: (_bannerIsError ||
+                              (_banner == null && ctrl.errorMessage != null))
                           ? AsodyaBadgeTone.danger
                           : AsodyaBadgeTone.info,
-                      accentEdge:
-                          _bannerIsError ? AsodyaAccentEdge.left : null,
+                      accentEdge: (_bannerIsError ||
+                              (_banner == null && ctrl.errorMessage != null))
+                          ? AsodyaAccentEdge.left
+                          : null,
                     ),
                   ],
                   const SizedBox(height: AsodyaSpacing.lg),
-                  if (ctrl.isLoading && ctrl.drafts.isEmpty)
+                  if (ctrl.isLoading && filtered.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: AsodyaSpacing.xxl),
                       child: Center(child: CircularProgressIndicator()),
@@ -377,8 +420,9 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                       title: 'AI Drafts inbox is clear',
                       body:
                           'Select text in Annotations to generate task drafts for review here.',
-                      primaryActionLabel: 'Refresh Drafts',
-                      onPrimaryAction: () => ctrl.loadDrafts(),
+                      primaryActionLabel:
+                          ctrl.isLoading ? 'Refreshing...' : 'Refresh Drafts',
+                      onPrimaryAction: ctrl.isLoading ? null : _refreshDrafts,
                     )
                   else
                     LayoutBuilder(

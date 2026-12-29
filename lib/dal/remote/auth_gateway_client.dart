@@ -232,6 +232,61 @@ class AuthGatewayClient {
     );
   }
 
+  /// Persists an in-progress native handoff to OS secure storage so it survives
+  /// Android/iOS background eviction and app relaunch while signing in.
+  Future<void> persistPendingHandoff(
+    PendingNativeHandoff handoff, {
+    bool signUp = false,
+  }) async {
+    if (_secureStorage == null) {
+      return;
+    }
+    try {
+      await _secureStorage.writePendingHandoff(handoff, signUp: signUp);
+    } on SecureStorageUnavailableException {
+      // Best-effort persistence when OS keystore is unavailable.
+    } catch (_) {
+      // Keep in-memory handoff active even if keystore write throws transiently.
+    }
+  }
+
+  /// Restores a non-expired (<30 min) pending native handoff from OS secure
+  /// storage, deleting expired entries cleanly.
+  Future<({PendingNativeHandoff handoff, bool signUp})?>
+      readPendingNativeHandoff({DateTime? now}) async {
+    if (_secureStorage == null) {
+      return null;
+    }
+    try {
+      final ({PendingNativeHandoff handoff, bool signUp})? stored =
+          await _secureStorage.readPendingHandoff();
+      if (stored == null) {
+        return null;
+      }
+      final DateTime current = (now ?? _clock()).toUtc();
+      if (current.difference(stored.handoff.startedAt) >=
+          const Duration(minutes: 30)) {
+        await clearPendingNativeHandoff();
+        return null;
+      }
+      return stored;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Clears any persisted pending native handoff from OS secure storage.
+  Future<void> clearPendingNativeHandoff() async {
+    if (_secureStorage == null) {
+      return;
+    }
+    try {
+      await _secureStorage.deletePendingHandoff();
+    } catch (_) {
+      // Best-effort clear.
+    }
+  }
+
   /// Completes a one-shot installed-app handoff via `POST /apps/api/v1/exchange`
   /// with bounded retry semantics (never polled automatically).
   Future<NativeHandoffResult> finishNativeHandoff(
@@ -240,6 +295,7 @@ class AuthGatewayClient {
   }) async {
     final DateTime current = (now ?? _clock()).toUtc();
     if (current.difference(handoff.startedAt) >= const Duration(minutes: 30)) {
+      await clearPendingNativeHandoff();
       return const NativeHandoffResult(
         status: NativeHandoffStatus.expired,
         message: 'This login expired. Start again.',
@@ -286,6 +342,7 @@ class AuthGatewayClient {
 
       if (_secureStorage != null) {
         await _secureStorage.writeSession(session);
+        await _secureStorage.deletePendingHandoff();
       }
       _sessionHolder.current = session;
 
@@ -297,7 +354,11 @@ class AuthGatewayClient {
         country: country,
       );
     } on ApiException catch (error) {
-      return _mapHandoffError(error);
+      final NativeHandoffResult mapped = _mapHandoffError(error);
+      if (mapped.status != NativeHandoffStatus.notFinished) {
+        await clearPendingNativeHandoff();
+      }
+      return mapped;
     } on SecureStorageUnavailableException catch (error) {
       return NativeHandoffResult(
         status: NativeHandoffStatus.disabled,
@@ -331,6 +392,7 @@ class AuthGatewayClient {
       if (_secureStorage != null) {
         try {
           await _secureStorage.deleteSession();
+          await _secureStorage.deletePendingHandoff();
         } on SecureStorageUnavailableException {
           // Best-effort clear when OS secure storage is unavailable.
         }

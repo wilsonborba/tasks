@@ -5,6 +5,7 @@ library;
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/api_envelope.dart';
 import '../../../../domain/models/task_models.dart';
 import '../../../../domain/models/workspace_models.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
@@ -24,8 +25,16 @@ class TasksKanbanView extends StatefulWidget {
 
   static const Key createProjectButtonKey =
       ValueKey<String>('tasks_kanban_create_project');
+  static const Key editProjectButtonKey =
+      ValueKey<String>('tasks_kanban_edit_project');
+  static const Key deleteProjectButtonKey =
+      ValueKey<String>('tasks_kanban_delete_project');
   static const Key createListButtonKey =
       ValueKey<String>('tasks_kanban_create_list');
+  static const Key editListButtonKey =
+      ValueKey<String>('tasks_kanban_edit_list');
+  static const Key deleteListButtonKey =
+      ValueKey<String>('tasks_kanban_delete_list');
   static const Key viewModeToggleKey =
       ValueKey<String>('tasks_kanban_view_mode_toggle');
 
@@ -162,6 +171,231 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     }
   }
 
+  Future<void> _editProjectDialog(Project project) async {
+    String rawName = project.name;
+    String rawPrefix = project.keyPrefix ?? '';
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Edit Project'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextFormField(
+                initialValue: project.name,
+                decoration: const InputDecoration(labelText: 'Project name'),
+                autofocus: true,
+                onChanged: (String v) => rawName = v,
+              ),
+              const SizedBox(height: AsodyaSpacing.md),
+              TextFormField(
+                initialValue: project.keyPrefix ?? '',
+                decoration: const InputDecoration(
+                  labelText: 'Key prefix (optional, e.g. CORE)',
+                ),
+                onChanged: (String v) => rawPrefix = v,
+              ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Save',
+            size: AsodyaButtonSize.small,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    final String name = rawName.trim();
+    final String prefix = rawPrefix.trim().toUpperCase();
+    if (ok != true || name.isEmpty || !mounted) {
+      return;
+    }
+    try {
+      await widget.workspacesController.updateProject(
+        project.id,
+        UpdateProjectRequest(
+          name: name,
+          keyPrefix: prefix.isEmpty
+              ? const PatchValue<String>.clear()
+              : PatchValue<String>.value(prefix),
+        ),
+        workspaceId: widget.workspaceId,
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+    }
+  }
+
+  Future<void> _editListDialog(TaskList list) async {
+    String rawName = list.name;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Rename List'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: TextFormField(
+            initialValue: list.name,
+            decoration: const InputDecoration(labelText: 'List name'),
+            autofocus: true,
+            onChanged: (String v) => rawName = v,
+          ),
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Save',
+            size: AsodyaButtonSize.small,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    final String name = rawName.trim();
+    if (ok != true || name.isEmpty || name == list.name || !mounted) {
+      return;
+    }
+    try {
+      await widget.workspacesController.updateList(
+        list.id,
+        UpdateListRequest(name: name),
+        workspaceId: widget.workspaceId,
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+    }
+  }
+
+  Future<void> _deleteProjectDialog(Project project) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Delete Project'),
+        content: Text(
+          'Delete project "${project.name}"? Lists inside this project will be removed, while tasks stay in the workspace.',
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Delete',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.danger,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    try {
+      await widget.workspacesController.deleteProject(
+        project.id,
+        workspaceId: widget.workspaceId,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        if (_selectedProjectId == project.id) {
+          _selectedProjectId = null;
+        }
+        if (_selectedListId != null &&
+            !widget.workspacesController.lists
+                .any((TaskList l) => l.id == _selectedListId)) {
+          _selectedListId = null;
+        }
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+    }
+  }
+
+  Future<void> _deleteListDialog(TaskList list) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Delete List'),
+        content: Text(
+          'Delete list "${list.name}"? Tasks inside this list will remain safely in the workspace.',
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Delete',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.danger,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    try {
+      await widget.workspacesController.deleteList(
+        list.id,
+        workspaceId: widget.workspaceId,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        if (_selectedListId == list.id) {
+          _selectedListId = null;
+        }
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+    }
+  }
+
   Future<void> _quickAddInStatus(TaskStatus status) async {
     String rawTitle = '';
     final bool? ok = await showDialog<bool>(
@@ -227,6 +461,22 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
       builder: (BuildContext context, Widget? _) {
         final List<Project> projects = widget.workspacesController.projects;
         final List<TaskList> lists = widget.workspacesController.lists;
+        final Workspace? activeWs = widget.workspacesController.workspaces
+            .where((Workspace w) => w.id == widget.workspaceId)
+            .firstOrNull;
+        final Project? selectedProject = _selectedProjectId == null
+            ? null
+            : projects
+                .where((Project p) => p.id == _selectedProjectId)
+                .firstOrNull;
+        final TaskList? selectedList = _selectedListId == null
+            ? null
+            : lists.where((TaskList l) => l.id == _selectedListId).firstOrNull;
+        final bool selectedListProtected = selectedList?.isProtected(
+              workspace: activeWs,
+              allWorkspaceLists: lists,
+            ) ??
+            true;
         final List<TaskSummary> tasks = _filteredTasks(
           widget.tasksController.tasks,
         );
@@ -292,6 +542,27 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                         leading: const AsodyaIcon(AsodyaIcons.add, size: 13),
                         onPressed: _createProjectDialog,
                       ),
+                      if (selectedProject != null) ...<Widget>[
+                        AsodyaButton(
+                          key: TasksKanbanView.editProjectButtonKey,
+                          label: 'Edit Project',
+                          size: AsodyaButtonSize.small,
+                          variant: AsodyaButtonVariant.secondary,
+                          leading:
+                              const AsodyaIcon(AsodyaIcons.edit, size: 13),
+                          onPressed: () => _editProjectDialog(selectedProject),
+                        ),
+                        AsodyaButton(
+                          key: TasksKanbanView.deleteProjectButtonKey,
+                          label: 'Delete Project',
+                          size: AsodyaButtonSize.small,
+                          variant: AsodyaButtonVariant.danger,
+                          leading:
+                              const AsodyaIcon(AsodyaIcons.delete, size: 13),
+                          onPressed: () =>
+                              _deleteProjectDialog(selectedProject),
+                        ),
+                      ],
                       AsodyaButton(
                         key: TasksKanbanView.createListButtonKey,
                         label: 'List',
@@ -300,6 +571,37 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                         leading: const AsodyaIcon(AsodyaIcons.add, size: 13),
                         onPressed: _createListDialog,
                       ),
+                      if (selectedList != null && !selectedListProtected) ...<Widget>[
+                        AsodyaButton(
+                          key: TasksKanbanView.editListButtonKey,
+                          label: 'Edit List',
+                          size: AsodyaButtonSize.small,
+                          variant: AsodyaButtonVariant.secondary,
+                          leading:
+                              const AsodyaIcon(AsodyaIcons.edit, size: 13),
+                          onPressed: () => _editListDialog(selectedList),
+                        ),
+                        AsodyaButton(
+                          key: TasksKanbanView.deleteListButtonKey,
+                          label: 'Delete List',
+                          size: AsodyaButtonSize.small,
+                          variant: AsodyaButtonVariant.danger,
+                          leading:
+                              const AsodyaIcon(AsodyaIcons.delete, size: 13),
+                          onPressed: () => _deleteListDialog(selectedList),
+                        ),
+                      ]
+                      else if (selectedList != null && selectedListProtected)
+                        Tooltip(
+                          message:
+                              'Default and app-integration lists cannot be deleted',
+                          child: AsodyaBadge(
+                            label: 'Protected',
+                            leading:
+                                const AsodyaIcon(AsodyaIcons.shield, size: 11),
+                            tone: AsodyaBadgeTone.neutral,
+                          ),
+                        ),
                       AsodyaButton(
                         key: TasksKanbanView.viewModeToggleKey,
                         label: _boardMode ? 'List View' : 'Kanban Board',

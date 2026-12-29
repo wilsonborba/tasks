@@ -124,6 +124,19 @@ class _StubAuthRepo implements AuthRepository {
       );
 
   @override
+  Future<void> savePendingNativeHandoff(
+    PendingNativeHandoff handoff, {
+    bool signUp = false,
+  }) async {}
+
+  @override
+  Future<({PendingNativeHandoff handoff, bool signUp})?>
+      readPendingNativeHandoff() async => null;
+
+  @override
+  Future<void> clearPendingNativeHandoff() async {}
+
+  @override
   Future<NativeHandoffResult> finishNativeHandoff(
     PendingNativeHandoff handoff,
   ) async {
@@ -336,7 +349,68 @@ class _StubWorkspacesRepo implements WorkspacesRepository {
       workspaces.first;
 
   @override
-  Future<void> deleteWorkspace(String workspaceId) async {}
+  Future<void> deleteWorkspace(String workspaceId) async {
+    workspaces.removeWhere((Workspace w) => w.id == workspaceId);
+  }
+
+  @override
+  Future<Project> updateProject(
+    String workspaceId,
+    String projectId,
+    UpdateProjectRequest request,
+  ) async {
+    final Project existing =
+        projects.firstWhere((Project p) => p.id == projectId);
+    final Project updated = Project(
+      id: existing.id,
+      workspaceId: existing.workspaceId,
+      name: request.name ?? existing.name,
+      keyPrefix: request.keyPrefix.isPresent
+          ? request.keyPrefix.value
+          : existing.keyPrefix,
+      visibility: existing.visibility,
+      position: existing.position,
+      createdAt: existing.createdAt,
+      updatedAt: '2026-12-29T00:00:00Z',
+    );
+    final int idx = projects.indexWhere((Project p) => p.id == projectId);
+    if (idx >= 0) projects[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteProject(String workspaceId, String projectId) async {
+    projects.removeWhere((Project p) => p.id == projectId);
+    lists.removeWhere((TaskList l) => l.projectId == projectId);
+  }
+
+  @override
+  Future<TaskList> updateList(
+    String workspaceId,
+    String listId,
+    UpdateListRequest request,
+  ) async {
+    final TaskList existing = lists.firstWhere((TaskList l) => l.id == listId);
+    final TaskList updated = TaskList(
+      id: existing.id,
+      workspaceId: existing.workspaceId,
+      projectId: existing.projectId,
+      listGroupId: existing.listGroupId,
+      name: request.name ?? existing.name,
+      visibility: existing.visibility,
+      position: existing.position,
+      createdAt: existing.createdAt,
+      updatedAt: '2026-12-29T00:00:00Z',
+    );
+    final int idx = lists.indexWhere((TaskList l) => l.id == listId);
+    if (idx >= 0) lists[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteList(String workspaceId, String listId) async {
+    lists.removeWhere((TaskList l) => l.id == listId);
+  }
 
   @override
   Future<List<Project>> listProjects(String workspaceId) async => projects;
