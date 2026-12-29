@@ -29,6 +29,7 @@ class AuthStateController extends ChangeNotifier {
   AuthSessionUser? _user;
   LegalConsentState? _legalConsent;
   PendingNativeHandoff? _pendingHandoff;
+  bool _pendingHandoffSignUp = false;
   PlatformDownloadCatalog? _downloadCatalog;
   bool _loadingDownloads = false;
   String? _downloadsError;
@@ -41,6 +42,7 @@ class AuthStateController extends ChangeNotifier {
       _status == AuthSessionStatus.signedIn && _user != null;
   LegalConsentState? get legalConsent => _legalConsent;
   PendingNativeHandoff? get pendingHandoff => _pendingHandoff;
+  bool get pendingHandoffSignUp => _pendingHandoffSignUp;
   PlatformDownloadCatalog? get downloadCatalog => _downloadCatalog;
   bool get isLoadingDownloads => _loadingDownloads;
   String? get downloadsError => _downloadsError;
@@ -104,9 +106,13 @@ class AuthStateController extends ChangeNotifier {
         _user = null;
         _legalConsent = null;
         _status = AuthSessionStatus.signedOut;
+        await restorePendingNativeHandoff(notify: false);
       } else {
         _user = sessionUser;
+        _pendingHandoff = null;
+        _pendingHandoffSignUp = false;
         _status = AuthSessionStatus.signedIn;
+        await _repository.clearPendingNativeHandoff();
         if (loadLegalConsent) {
           await refreshLegalConsent();
         }
@@ -142,16 +148,64 @@ class AuthStateController extends ChangeNotifier {
     }
   }
 
-  PendingNativeHandoff startNativeHandoff() {
+  Future<PendingNativeHandoff?> restorePendingNativeHandoff({
+    bool notify = true,
+  }) async {
+    if (_pendingHandoff != null) {
+      if (DateTime.now().toUtc().difference(_pendingHandoff!.startedAt) <
+          const Duration(minutes: 30)) {
+        return _pendingHandoff;
+      }
+      _pendingHandoff = null;
+      _pendingHandoffSignUp = false;
+      await _repository.clearPendingNativeHandoff();
+    }
+    final ({PendingNativeHandoff handoff, bool signUp})? restored =
+        await _repository.readPendingNativeHandoff();
+    if (restored != null) {
+      _pendingHandoff = restored.handoff;
+      _pendingHandoffSignUp = restored.signUp;
+      if (notify) {
+        notifyListeners();
+      }
+    }
+    return _pendingHandoff;
+  }
+
+  PendingNativeHandoff startNativeHandoff({
+    bool signUp = false,
+    bool forceNew = false,
+  }) {
+    final PendingNativeHandoff? existing = _pendingHandoff;
+    if (!forceNew &&
+        existing != null &&
+        _pendingHandoffSignUp == signUp &&
+        DateTime.now().toUtc().difference(existing.startedAt) <
+            const Duration(minutes: 30)) {
+      _errorMessage = null;
+      notifyListeners();
+      return existing;
+    }
     final PendingNativeHandoff handoff = _repository.prepareNativeHandoff();
     _pendingHandoff = handoff;
+    _pendingHandoffSignUp = signUp;
     _errorMessage = null;
     notifyListeners();
+    _repository.savePendingNativeHandoff(handoff, signUp: signUp);
     return handoff;
   }
 
+  Future<void> cancelPendingNativeHandoff() async {
+    _pendingHandoff = null;
+    _pendingHandoffSignUp = false;
+    _errorMessage = null;
+    await _repository.clearPendingNativeHandoff();
+    notifyListeners();
+  }
+
   Future<NativeHandoffResult> finishNativeHandoff() async {
-    final PendingNativeHandoff? handoff = _pendingHandoff;
+    final PendingNativeHandoff? handoff =
+        _pendingHandoff ?? await restorePendingNativeHandoff(notify: false);
     if (handoff == null) {
       return const NativeHandoffResult(
         status: NativeHandoffStatus.used,
@@ -165,9 +219,11 @@ class AuthStateController extends ChangeNotifier {
           await _repository.finishNativeHandoff(handoff);
       if (result.status == NativeHandoffStatus.success) {
         _pendingHandoff = null;
+        _pendingHandoffSignUp = false;
         await checkSession(loadLegalConsent: true);
       } else if (result.status != NativeHandoffStatus.notFinished) {
         _pendingHandoff = null;
+        _pendingHandoffSignUp = false;
         _errorMessage = result.message;
       }
       return result;
@@ -364,6 +420,39 @@ class WorkspacesController extends ChangeNotifier {
     return created;
   }
 
+  Future<Workspace> updateWorkspace(
+    String workspaceId,
+    UpdateWorkspaceRequest request,
+  ) async {
+    final Workspace updated =
+        await _repository.updateWorkspace(workspaceId, request);
+    _workspaces = List<Workspace>.unmodifiable(
+      _workspaces.map((Workspace w) => w.id == updated.id ? updated : w),
+    );
+    notifyListeners();
+    return updated;
+  }
+
+  Future<void> deleteWorkspace(String workspaceId) async {
+    await _repository.deleteWorkspace(workspaceId);
+    _projectsByWorkspace.remove(workspaceId);
+    _listsByWorkspace.remove(workspaceId);
+    _workspaces = List<Workspace>.unmodifiable(
+      _workspaces.where((Workspace w) => w.id != workspaceId),
+    );
+    if (_activeWorkspaceId == workspaceId) {
+      if (_workspaces.isNotEmpty) {
+        await selectWorkspace(_workspaces.first.id);
+      } else {
+        _activeWorkspaceId = null;
+        _clearWorkspaceChildren();
+        notifyListeners();
+      }
+    } else {
+      notifyListeners();
+    }
+  }
+
   Future<Project> createProject(CreateProjectRequest request) async {
     final String? wsId = _activeWorkspaceId;
     if (wsId == null) {
@@ -376,6 +465,52 @@ class WorkspacesController extends ChangeNotifier {
     return created;
   }
 
+  Future<Project> updateProject(
+    String projectId,
+    UpdateProjectRequest request, {
+    String? workspaceId,
+  }) async {
+    final String? wsId = workspaceId ?? _activeWorkspaceId;
+    if (wsId == null) {
+      throw StateError('No active workspace selected.');
+    }
+    final Project updated =
+        await _repository.updateProject(wsId, projectId, request);
+    final List<Project> next = List<Project>.unmodifiable(
+      (_projectsByWorkspace[wsId] ?? _projects)
+          .map((Project p) => p.id == updated.id ? updated : p),
+    );
+    _projectsByWorkspace[wsId] = next;
+    if (_activeWorkspaceId == wsId) {
+      _projects = next;
+    }
+    notifyListeners();
+    return updated;
+  }
+
+  Future<void> deleteProject(String projectId, {String? workspaceId}) async {
+    final String? wsId = workspaceId ?? _activeWorkspaceId;
+    if (wsId == null) {
+      throw StateError('No active workspace selected.');
+    }
+    await _repository.deleteProject(wsId, projectId);
+    final List<Project> remainingProjects = List<Project>.unmodifiable(
+      (_projectsByWorkspace[wsId] ?? _projects)
+          .where((Project p) => p.id != projectId),
+    );
+    final List<TaskList> remainingLists = List<TaskList>.unmodifiable(
+      (_listsByWorkspace[wsId] ?? _lists)
+          .where((TaskList l) => l.projectId != projectId),
+    );
+    _projectsByWorkspace[wsId] = remainingProjects;
+    _listsByWorkspace[wsId] = remainingLists;
+    if (_activeWorkspaceId == wsId) {
+      _projects = remainingProjects;
+      _lists = remainingLists;
+    }
+    notifyListeners();
+  }
+
   Future<TaskList> createList(CreateListRequest request) async {
     final String? wsId = _activeWorkspaceId;
     if (wsId == null) {
@@ -386,6 +521,46 @@ class WorkspacesController extends ChangeNotifier {
     _listsByWorkspace[wsId] = _lists;
     notifyListeners();
     return created;
+  }
+
+  Future<TaskList> updateList(
+    String listId,
+    UpdateListRequest request, {
+    String? workspaceId,
+  }) async {
+    final String? wsId = workspaceId ?? _activeWorkspaceId;
+    if (wsId == null) {
+      throw StateError('No active workspace selected.');
+    }
+    final TaskList updated =
+        await _repository.updateList(wsId, listId, request);
+    final List<TaskList> next = List<TaskList>.unmodifiable(
+      (_listsByWorkspace[wsId] ?? _lists)
+          .map((TaskList l) => l.id == updated.id ? updated : l),
+    );
+    _listsByWorkspace[wsId] = next;
+    if (_activeWorkspaceId == wsId) {
+      _lists = next;
+    }
+    notifyListeners();
+    return updated;
+  }
+
+  Future<void> deleteList(String listId, {String? workspaceId}) async {
+    final String? wsId = workspaceId ?? _activeWorkspaceId;
+    if (wsId == null) {
+      throw StateError('No active workspace selected.');
+    }
+    await _repository.deleteList(wsId, listId);
+    final List<TaskList> remainingLists = List<TaskList>.unmodifiable(
+      (_listsByWorkspace[wsId] ?? _lists)
+          .where((TaskList l) => l.id != listId),
+    );
+    _listsByWorkspace[wsId] = remainingLists;
+    if (_activeWorkspaceId == wsId) {
+      _lists = remainingLists;
+    }
+    notifyListeners();
   }
 
   void _clearWorkspaceChildren() {
@@ -1168,6 +1343,8 @@ class DraftsController extends ChangeNotifier {
       );
     } on ApiException catch (error) {
       _errorMessage = error.text;
+    } catch (_) {
+      _errorMessage = 'Could not refresh AI drafts.';
     } finally {
       _loading = false;
       notifyListeners();

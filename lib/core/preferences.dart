@@ -34,6 +34,11 @@ class AppPreferences {
   static const String themeModeKey = 'tasks.preferences.theme_mode';
   static const String localeKey = 'tasks.preferences.locale';
   static const String minimal3dModeKey = 'tasks.preferences.minimal_3d_mode';
+  static const String lastSectionKey = 'tasks.state.last_section';
+  static const String lastWorkspaceKey = 'tasks.state.last_workspace_filter';
+  static const String lastTaskIdKey = 'tasks.state.last_task_id';
+  static const String lastDraftIdKey = 'tasks.state.last_draft_id';
+  static const String lastSearchQueryKey = 'tasks.state.last_search_query';
 
   static const String defaultLocaleCode = 'en';
   static const List<String> supportedLocaleCodes = <String>['en', 'pt', 'th'];

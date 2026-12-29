@@ -349,6 +349,7 @@ class _TasksAppState extends State<TasksApp> {
       builder: (BuildContext context, Widget? child) {
         final PreferencesController prefs = widget.container.preferences;
         return MaterialApp(
+          restorationScopeId: 'asodya_tasks',
           title: widget.container.settings.appName,
           debugShowCheckedModeBanner: false,
           theme: AsodyaTheme.light(minimal3dMode: prefs.minimal3dMode),

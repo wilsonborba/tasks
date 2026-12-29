@@ -21,6 +21,13 @@ abstract interface class AuthRepository {
   Future<UserProfile> getUserProfile();
   Future<bool> exchangeWebToken(String token);
   PendingNativeHandoff prepareNativeHandoff();
+  Future<void> savePendingNativeHandoff(
+    PendingNativeHandoff handoff, {
+    bool signUp = false,
+  });
+  Future<({PendingNativeHandoff handoff, bool signUp})?>
+      readPendingNativeHandoff();
+  Future<void> clearPendingNativeHandoff();
   Future<NativeHandoffResult> finishNativeHandoff(PendingNativeHandoff handoff);
   Future<void> logout();
   String buildAvatarUrl(String userUuidId);
@@ -44,9 +51,21 @@ abstract interface class WorkspacesRepository {
     String workspaceId,
     CreateProjectRequest request,
   );
+  Future<Project> updateProject(
+    String workspaceId,
+    String projectId,
+    UpdateProjectRequest request,
+  );
+  Future<void> deleteProject(String workspaceId, String projectId);
   Future<List<ListGroup>> listListGroups(String workspaceId);
   Future<List<TaskList>> listLists(String workspaceId);
   Future<TaskList> createList(String workspaceId, CreateListRequest request);
+  Future<TaskList> updateList(
+    String workspaceId,
+    String listId,
+    UpdateListRequest request,
+  );
+  Future<void> deleteList(String workspaceId, String listId);
   Future<List<WorkflowFlag>> listWorkflowFlags(String workspaceId);
   Future<List<Tag>> listTags(String workspaceId);
 }
@@ -182,6 +201,21 @@ class RemoteAuthRepository implements AuthRepository {
       authClient.prepareNativeHandoff();
 
   @override
+  Future<void> savePendingNativeHandoff(
+    PendingNativeHandoff handoff, {
+    bool signUp = false,
+  }) =>
+      authClient.persistPendingHandoff(handoff, signUp: signUp);
+
+  @override
+  Future<({PendingNativeHandoff handoff, bool signUp})?>
+      readPendingNativeHandoff() => authClient.readPendingNativeHandoff();
+
+  @override
+  Future<void> clearPendingNativeHandoff() =>
+      authClient.clearPendingNativeHandoff();
+
+  @override
   Future<NativeHandoffResult> finishNativeHandoff(
     PendingNativeHandoff handoff,
   ) =>
@@ -248,6 +282,18 @@ class RemoteWorkspacesRepository implements WorkspacesRepository {
       api.createProject(workspaceId, request);
 
   @override
+  Future<Project> updateProject(
+    String workspaceId,
+    String projectId,
+    UpdateProjectRequest request,
+  ) =>
+      api.updateProject(workspaceId, projectId, request);
+
+  @override
+  Future<void> deleteProject(String workspaceId, String projectId) =>
+      api.deleteProject(workspaceId, projectId);
+
+  @override
   Future<List<ListGroup>> listListGroups(String workspaceId) =>
       api.listListGroups(workspaceId);
 
@@ -258,6 +304,18 @@ class RemoteWorkspacesRepository implements WorkspacesRepository {
   @override
   Future<TaskList> createList(String workspaceId, CreateListRequest request) =>
       api.createList(workspaceId, request);
+
+  @override
+  Future<TaskList> updateList(
+    String workspaceId,
+    String listId,
+    UpdateListRequest request,
+  ) =>
+      api.updateList(workspaceId, listId, request);
+
+  @override
+  Future<void> deleteList(String workspaceId, String listId) =>
+      api.deleteList(workspaceId, listId);
 
   @override
   Future<List<WorkflowFlag>> listWorkflowFlags(String workspaceId) =>

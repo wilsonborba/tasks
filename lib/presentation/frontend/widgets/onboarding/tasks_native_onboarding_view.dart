@@ -52,7 +52,8 @@ class TasksNativeEntryView extends StatefulWidget {
   State<TasksNativeEntryView> createState() => _TasksNativeEntryViewState();
 }
 
-class _TasksNativeEntryViewState extends State<TasksNativeEntryView> {
+class _TasksNativeEntryViewState extends State<TasksNativeEntryView>
+    with WidgetsBindingObserver {
   late bool _consentAccepted = widget.initialConsentAccepted;
   bool _checkingConsent = true;
   String? _handoffMessage;
@@ -87,12 +88,55 @@ class _TasksNativeEntryViewState extends State<TasksNativeEntryView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadLocalConsent();
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _restorePendingOnResume();
+    }
+  }
+
+  Future<void> _restorePendingOnResume() async {
+    final PendingNativeHandoff? pending =
+        await widget.authController.restorePendingNativeHandoff();
+    if (!mounted || pending == null) {
+      return;
+    }
+    if (!_consentAccepted) {
+      setState(() {
+        _consentAccepted = true;
+        _checkingConsent = false;
+      });
+    }
+  }
+
   Future<void> _loadLocalConsent() async {
+    final PendingNativeHandoff? restored =
+        await widget.authController.restorePendingNativeHandoff();
+    if (restored != null) {
+      if (mounted) {
+        setState(() {
+          _consentAccepted = true;
+          _checkingConsent = false;
+          _handoffMessage ??=
+              'Confirm the match code in your browser, then select Complete Sign-In.';
+        });
+      }
+      return;
+    }
     if (_consentAccepted) {
-      setState(() => _checkingConsent = false);
+      if (mounted) {
+        setState(() => _checkingConsent = false);
+      }
       return;
     }
     final bool accepted = await widget.legalCoordinator.hasLocalAcceptance();
@@ -104,14 +148,21 @@ class _TasksNativeEntryViewState extends State<TasksNativeEntryView> {
     }
   }
 
-  Future<void> _startBrowserSignIn({bool signUp = false}) async {
-    final PendingNativeHandoff handoff =
-        widget.authController.startNativeHandoff();
+  Future<void> _startBrowserSignIn({
+    bool signUp = false,
+    bool forceNew = false,
+  }) async {
+    final PendingNativeHandoff handoff = widget.authController
+        .startNativeHandoff(signUp: signUp, forceNew: forceNew);
+    await widget.authGateway.persistPendingHandoff(handoff, signUp: signUp);
     final Uri uri = widget.authGateway.buildNativeSignInUri(
       handoff,
       platform: widget.platformSlug,
       signUp: signUp,
     );
+    if (!mounted) {
+      return;
+    }
     setState(() {
       _handoffMessage =
           'Confirm the match code in your browser, then select Complete Sign-In.';
@@ -124,6 +175,15 @@ class _TasksNativeEntryViewState extends State<TasksNativeEntryView> {
       setState(() {
         _handoffMessage =
             'Could not open the system browser. Open a browser and try again.';
+      });
+    }
+  }
+
+  Future<void> _cancelPendingHandoff() async {
+    await widget.authController.cancelPendingNativeHandoff();
+    if (mounted) {
+      setState(() {
+        _handoffMessage = null;
       });
     }
   }
@@ -298,16 +358,31 @@ class _TasksNativeEntryViewState extends State<TasksNativeEntryView> {
                             loading: busy && pending == null,
                             leading:
                                 const AsodyaIcon(AsodyaIcons.login, size: 16),
-                            onPressed: () => _startBrowserSignIn(),
+                            onPressed: () => _startBrowserSignIn(
+                              signUp: pending != null &&
+                                  widget.authController.pendingHandoffSignUp,
+                            ),
                           ),
-                          AsodyaButton(
-                            key: TasksNativeEntryView.nativeSignUpButtonKey,
-                            label: 'Create Account',
-                            variant: AsodyaButtonVariant.secondary,
-                            leading:
-                                const AsodyaIcon(AsodyaIcons.userAdd, size: 16),
-                            onPressed: () => _startBrowserSignIn(signUp: true),
-                          ),
+                          if (pending != null)
+                            AsodyaButton(
+                              label: 'Start Over',
+                              variant: AsodyaButtonVariant.ghost,
+                              onPressed: busy ? null : _cancelPendingHandoff,
+                            )
+                          else
+                            AsodyaButton(
+                              key: TasksNativeEntryView.nativeSignUpButtonKey,
+                              label: 'Create Account',
+                              variant: AsodyaButtonVariant.secondary,
+                              leading: const AsodyaIcon(
+                                AsodyaIcons.userAdd,
+                                size: 16,
+                              ),
+                              onPressed: () => _startBrowserSignIn(
+                                signUp: true,
+                                forceNew: true,
+                              ),
+                            ),
                         ],
                       ),
                       if (_handoffMessage != null ||

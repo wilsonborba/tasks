@@ -52,6 +52,10 @@ class TasksWorkspaceView extends StatefulWidget {
       ValueKey<String>('tasks_workspace_switcher');
   static const Key createWorkspaceButtonKey =
       ValueKey<String>('tasks_create_workspace_button');
+  static const Key renameWorkspaceButtonKey =
+      ValueKey<String>('tasks_rename_workspace_button');
+  static const Key deleteWorkspaceButtonKey =
+      ValueKey<String>('tasks_delete_workspace_button');
   static const Key checkForUpdatesButtonKey =
       ValueKey<String>('tasks_check_for_updates_button');
   static const Key updateDialogKey =
@@ -140,30 +144,101 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
   }
 
   Future<void> _bootstrapWorkspace() async {
+    final bool hasExplicitDeepLink =
+        (widget.initialTaskId?.trim().isNotEmpty ?? false) ||
+            (widget.initialDraftId?.trim().isNotEmpty ?? false) ||
+            (widget.initialSectionId?.trim().isNotEmpty ?? false);
+
+    String? restoredTaskId;
+    String? restoredDraftId;
+    if (!hasExplicitDeepLink) {
+      final saved = await widget.preferences.readWorkspaceState();
+      if (!mounted) {
+        return;
+      }
+      const Set<String> validSections = <String>{
+        'all',
+        'today',
+        'week',
+        'horizons',
+        'drafts',
+        'board',
+        'goals',
+      };
+      final String? savedSection = saved.sectionId?.trim();
+      final String? savedWorkspace = saved.workspaceFilterId?.trim();
+      final String savedSearch = saved.searchQuery ?? '';
+      restoredTaskId = saved.selectedTaskId?.trim();
+      restoredDraftId = saved.selectedDraftId?.trim();
+      if ((savedSection != null &&
+              validSections.contains(savedSection) &&
+              savedSection != _activeSectionId) ||
+          savedWorkspace != _workspaceFilterId ||
+          savedSearch != _searchQuery) {
+        setState(() {
+          if (savedSection != null && validSections.contains(savedSection)) {
+            _activeSectionId = savedSection;
+          }
+          _workspaceFilterId =
+              (savedWorkspace != null && savedWorkspace.isNotEmpty)
+                  ? savedWorkspace
+                  : null;
+          _searchQuery = savedSearch;
+          _searchController.text = savedSearch;
+        });
+      }
+    }
+
     await widget.workspacesController.loadWorkspaces();
     if (!mounted) {
       return;
     }
 
-    final String? deepTaskId = widget.initialTaskId?.trim();
-    final String? deepDraftId = widget.initialDraftId?.trim();
-
-    if (deepTaskId != null && deepTaskId.isNotEmpty) {
-      await _openDeepLinkedTask(deepTaskId);
+    if (_workspaceFilterId != null &&
+        !widget.workspacesController.workspaces
+            .any((Workspace ws) => ws.id == _workspaceFilterId)) {
+      setState(() => _workspaceFilterId = null);
+      widget.preferences.saveWorkspaceState(
+        workspaceFilterId: null,
+        updateWorkspaceFilter: true,
+      );
+    } else if (_workspaceFilterId != null &&
+        widget.workspacesController.activeWorkspaceId != _workspaceFilterId) {
+      await widget.workspacesController.selectWorkspace(_workspaceFilterId!);
       if (!mounted) {
         return;
       }
     }
 
-    final String? wsId = widget.workspacesController.activeWorkspaceId;
+    final String? targetTaskId =
+        (widget.initialTaskId?.trim().isNotEmpty ?? false)
+            ? widget.initialTaskId!.trim()
+            : restoredTaskId;
+    final String? targetDraftId =
+        (widget.initialDraftId?.trim().isNotEmpty ?? false)
+            ? widget.initialDraftId!.trim()
+            : restoredDraftId;
+
+    final String? wsId =
+        _workspaceFilterId ?? widget.workspacesController.activeWorkspaceId;
     await Future.wait<void>(<Future<void>>[
       _loadSectionTasks(_activeSectionId, workspaceFilterId: _workspaceFilterId),
       widget.planningController.loadAll(workspaceId: wsId),
       widget.draftsController.loadDrafts(),
     ]);
+    if (!mounted) {
+      return;
+    }
 
-    if (mounted && deepDraftId != null && deepDraftId.isNotEmpty) {
-      await _openDeepLinkedDraft(deepDraftId);
+    if (targetTaskId != null && targetTaskId.isNotEmpty) {
+      await _openDeepLinkedTask(targetTaskId);
+      if (!mounted) {
+        return;
+      }
+    }
+
+    if (targetDraftId != null && targetDraftId.isNotEmpty) {
+      await _openDeepLinkedDraft(targetDraftId);
     }
   }
 
@@ -245,6 +320,12 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
         _workspaceFilterId = null;
         _inspectorExpanded = false;
       });
+      widget.preferences.saveWorkspaceState(
+        workspaceFilterId: null,
+        updateWorkspaceFilter: true,
+        selectedTaskId: null,
+        updateSelectedTask: true,
+      );
       await _loadSectionTasks(_activeSectionId, workspaceFilterId: null);
       return;
     }
@@ -253,6 +334,12 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
       _workspaceFilterId = selection;
       _inspectorExpanded = false;
     });
+    widget.preferences.saveWorkspaceState(
+      workspaceFilterId: selection,
+      updateWorkspaceFilter: true,
+      selectedTaskId: null,
+      updateSelectedTask: true,
+    );
     await widget.workspacesController.selectWorkspace(selection);
     if (!mounted) {
       return;
@@ -379,6 +466,109 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
     }
   }
 
+  Future<void> _renameWorkspaceDialog(Workspace workspace) async {
+    if (!workspace.canDelete) {
+      return;
+    }
+    String rawName = workspace.name;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Rename Workspace'),
+        content: TextFormField(
+          initialValue: workspace.name,
+          decoration: const InputDecoration(labelText: 'Workspace name'),
+          autofocus: true,
+          onChanged: (String v) => rawName = v,
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Save',
+            size: AsodyaButtonSize.small,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    final String name = rawName.trim();
+    if (confirmed != true || name.isEmpty || name == workspace.name || !mounted) {
+      return;
+    }
+    try {
+      await widget.workspacesController.updateWorkspace(
+        workspace.id,
+        UpdateWorkspaceRequest(name: name),
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+    }
+  }
+
+  Future<void> _deleteWorkspaceDialog(Workspace workspace) async {
+    if (!workspace.canDelete) {
+      return;
+    }
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Delete Workspace'),
+        content: Text(
+          'Delete workspace "${workspace.name}"? All projects, lists, and tasks inside this workspace will be permanently removed.',
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Delete',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.danger,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    try {
+      await widget.workspacesController.deleteWorkspace(workspace.id);
+      if (!mounted) {
+        return;
+      }
+      final List<Workspace> remaining = widget.workspacesController.workspaces;
+      final String nextFilter = remaining.length > 1
+          ? TasksWorkspaceView.allWorkspacesFilterValue
+          : (remaining.isEmpty ? '' : remaining.first.id);
+      if (nextFilter.isNotEmpty) {
+        await _switchWorkspace(nextFilter);
+      } else {
+        setState(() => _workspaceFilterId = null);
+      }
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+    }
+  }
+
   Future<void> _showTaskInspectorSheet(TaskDetail detail) async {
     final Workspace? ws = widget.workspacesController.activeWorkspace;
     await showModalBottomSheet<void>(
@@ -408,6 +598,10 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                     ws?.allowPublicTaskSharing ?? true,
                 onClose: () {
                   widget.tasksController.clearSelectedTask();
+                  widget.preferences.saveWorkspaceState(
+                    selectedTaskId: null,
+                    updateSelectedTask: true,
+                  );
                   Navigator.of(sheetContext).maybePop();
                 },
                 onOpenPublicRoute: widget.onNavigateRoute,
@@ -417,6 +611,13 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
         );
       },
     );
+    if (mounted) {
+      widget.tasksController.clearSelectedTask();
+      widget.preferences.saveWorkspaceState(
+        selectedTaskId: null,
+        updateSelectedTask: true,
+      );
+    }
   }
 
   Future<void> _inspectTask(TaskSummary task, bool isDesktop) async {
@@ -425,6 +626,10 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
       if (!mounted) {
         return;
       }
+      widget.preferences.saveWorkspaceState(
+        selectedTaskId: detail.id,
+        updateSelectedTask: true,
+      );
       if (!isDesktop) {
         await _showTaskInspectorSheet(detail);
       }
@@ -438,6 +643,11 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
       _activeSectionId = id;
       _inspectorExpanded = false;
     });
+    widget.preferences.saveWorkspaceState(
+      sectionId: id,
+      selectedTaskId: null,
+      updateSelectedTask: true,
+    );
     _loadSectionTasks(id, workspaceFilterId: _workspaceFilterId);
   }
 
@@ -677,13 +887,21 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                       updatePlatform,
                       closeDrawer: false,
                     ),
-              drawerPreferencesExtra: updatePlatform == null
-                  ? null
-                  : _buildCheckUpdatesButton(
+              drawerPreferencesExtra: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (updatePlatform != null) ...<Widget>[
+                    _buildCheckUpdatesButton(
                       copy,
                       updatePlatform,
                       closeDrawer: true,
                     ),
+                    const SizedBox(height: AsodyaSpacing.sm),
+                  ],
+                  _buildWorkspaceSwitcher(context, copy),
+                ],
+              ),
               searchController: _searchController,
               searchHint: isDesktop
                   ? copy.searchDesktopHint
@@ -769,6 +987,12 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
             ? TasksWorkspaceView.allWorkspacesFilterValue
             : (workspaces.isEmpty ? '' : workspaces.first.id));
 
+    final Workspace? selectedWorkspace = _workspaceFilterId == null
+        ? null
+        : workspaces
+            .where((Workspace w) => w.id == _workspaceFilterId)
+            .firstOrNull;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -784,6 +1008,43 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                     ),
               ),
             ),
+            if (selectedWorkspace != null && selectedWorkspace.canDelete) ...<Widget>[
+              IconButton(
+                key: TasksWorkspaceView.renameWorkspaceButtonKey,
+                tooltip: 'Rename workspace',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _renameWorkspaceDialog(selectedWorkspace),
+                icon: AsodyaIcon(
+                  AsodyaIcons.edit,
+                  size: 14,
+                  color: tokens.inkMuted,
+                ),
+              ),
+              IconButton(
+                key: TasksWorkspaceView.deleteWorkspaceButtonKey,
+                tooltip: 'Delete workspace',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _deleteWorkspaceDialog(selectedWorkspace),
+                icon: AsodyaIcon(
+                  AsodyaIcons.delete,
+                  size: 14,
+                  color: tokens.semantic.danger.restInk,
+                ),
+              ),
+            ]
+            else if (selectedWorkspace != null &&
+                selectedWorkspace.isIntegrationProtected)
+              Tooltip(
+                message: 'Integration and personal workspaces cannot be deleted',
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: AsodyaIcon(
+                    AsodyaIcons.shield,
+                    size: 13,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+              ),
             IconButton(
               key: TasksWorkspaceView.createWorkspaceButtonKey,
               tooltip: 'Create workspace',
