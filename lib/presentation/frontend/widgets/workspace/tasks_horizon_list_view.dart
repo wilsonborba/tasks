@@ -725,12 +725,98 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
     );
   }
 
+  Future<void> _addNestedSubtaskDialog(TaskSummary parent) async {
+    String raw = '';
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: Text('Add subtask under "${parent.title}"'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: TextFormField(
+            decoration: const InputDecoration(labelText: 'Subtask title'),
+            autofocus: true,
+            onChanged: (String v) => raw = v,
+            onFieldSubmitted: (_) => Navigator.of(dialogContext).pop(true),
+          ),
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Add',
+            size: AsodyaButtonSize.small,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+      ),
+    );
+    final String title = raw.trim();
+    if (ok != true || title.isEmpty || !mounted) {
+      return;
+    }
+    await widget.tasksController.createTask(
+      parent.workspaceId,
+      CreateTaskRequest(
+        title: title,
+        parentTaskId: parent.id,
+        listId: parent.listId,
+        projectId: parent.projectId,
+      ),
+    );
+    await widget.tasksController.loadSubtasks(
+      parent.id,
+      workspaceId: parent.workspaceId,
+    );
+    if (mounted) {
+      setState(() => _expandedSubtasks.add(parent.id));
+    }
+  }
+
+  Future<void> _confirmDeleteSubtask(TaskSummary sub) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('Delete subtask?'),
+        content: Text(
+          'Delete "${sub.title}" and any nested subtasks permanently?',
+        ),
+        actions: <Widget>[
+          AsodyaButton(
+            label: 'Cancel',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.secondary,
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+          ),
+          AsodyaButton(
+            label: 'Delete',
+            size: AsodyaButtonSize.small,
+            variant: AsodyaButtonVariant.danger,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    await widget.tasksController.deleteTask(sub.id);
+    if (mounted) {
+      setState(() => _expandedSubtasks.remove(sub.id));
+    }
+  }
+
   Widget _buildSubtasksPreview(
     BuildContext context,
     AsodyaColorTokens tokens,
     TasksController ctrl,
-    List<TaskSummary> subtasks,
-  ) {
+    List<TaskSummary> subtasks, {
+    int depth = 0,
+  }) {
     if (subtasks.isEmpty) {
       return Text(
         'No subtasks yet. Open the task inspector to add subtasks.',
@@ -742,16 +828,63 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        for (final TaskSummary sub in subtasks)
+        for (final TaskSummary sub in subtasks) ...<Widget>[
           Padding(
             padding: const EdgeInsets.only(bottom: AsodyaSpacing.xs),
-            child: TaskSummaryCard(
-              task: sub,
-              compact: true,
-              onTap: () => widget.onInspectTask(sub),
-              onToggleComplete: () => ctrl.toggleTaskCompleted(sub),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: TaskSummaryCard(
+                    task: sub,
+                    compact: true,
+                    subtaskCount: ctrl.subtasksFor(sub.id).length,
+                    subtasksExpanded: _expandedSubtasks.contains(sub.id),
+                    onTap: () => widget.onInspectTask(sub),
+                    onToggleComplete: () => ctrl.toggleTaskCompleted(sub),
+                    onToggleSubtasks: () => _toggleSubtasks(sub),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  key: ValueKey<String>('horizon_add_subtask_${sub.id}'),
+                  tooltip: 'Add nested subtask',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _addNestedSubtaskDialog(sub),
+                  icon: AsodyaIcon(
+                    AsodyaIcons.add,
+                    size: 15,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+                IconButton(
+                  key: ValueKey<String>('horizon_delete_subtask_${sub.id}'),
+                  tooltip: 'Delete subtask',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _confirmDeleteSubtask(sub),
+                  icon: AsodyaIcon(
+                    AsodyaIcons.delete,
+                    size: 15,
+                    color: tokens.semantic.danger.restInk,
+                  ),
+                ),
+              ],
             ),
           ),
+          if (_expandedSubtasks.contains(sub.id) && depth < 4)
+            Padding(
+              padding: const EdgeInsets.only(
+                left: AsodyaSpacing.lg,
+                bottom: AsodyaSpacing.xs,
+              ),
+              child: _buildSubtasksPreview(
+                context,
+                tokens,
+                ctrl,
+                ctrl.subtasksFor(sub.id),
+                depth: depth + 1,
+              ),
+            ),
+        ],
       ],
     );
   }

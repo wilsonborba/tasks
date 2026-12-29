@@ -588,23 +588,38 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
             ),
             child: SizedBox(
               height: MediaQuery.sizeOf(sheetContext).height * 0.85,
-              child: TaskDetailInspector(
-                task: detail,
-                settings: widget.settings,
-                tasksController: widget.tasksController,
-                workspacesController: widget.workspacesController,
-                planningController: widget.planningController,
-                workspaceAllowsPublicSharing:
-                    ws?.allowPublicTaskSharing ?? true,
-                onClose: () {
-                  widget.tasksController.clearSelectedTask();
-                  widget.preferences.saveWorkspaceState(
-                    selectedTaskId: null,
-                    updateSelectedTask: true,
+              child: ListenableBuilder(
+                listenable: widget.tasksController,
+                builder: (BuildContext _, Widget? _) {
+                  final TaskDetail currentDetail =
+                      widget.tasksController.selectedTask ?? detail;
+                  return TaskDetailInspector(
+                    task: currentDetail,
+                    settings: widget.settings,
+                    tasksController: widget.tasksController,
+                    workspacesController: widget.workspacesController,
+                    planningController: widget.planningController,
+                    workspaceAllowsPublicSharing:
+                        ws?.allowPublicTaskSharing ?? true,
+                    onInspectTask: (TaskSummary target) async {
+                      final TaskDetail next =
+                          await widget.tasksController.selectTask(target.id);
+                      widget.preferences.saveWorkspaceState(
+                        selectedTaskId: next.id,
+                        updateSelectedTask: true,
+                      );
+                    },
+                    onClose: () {
+                      widget.tasksController.clearSelectedTask();
+                      widget.preferences.saveWorkspaceState(
+                        selectedTaskId: null,
+                        updateSelectedTask: true,
+                      );
+                      Navigator.of(sheetContext).maybePop();
+                    },
+                    onOpenPublicRoute: widget.onNavigateRoute,
                   );
-                  Navigator.of(sheetContext).maybePop();
                 },
-                onOpenPublicRoute: widget.onNavigateRoute,
               ),
             ),
           ),
@@ -936,6 +951,8 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                       expanded: false,
                       onToggleExpand: () =>
                           setState(() => _inspectorExpanded = true),
+                      onInspectTask: (TaskSummary t) =>
+                          _inspectTask(t, isDesktop),
                       onClose: () {
                         setState(() => _inspectorExpanded = false);
                         widget.tasksController.clearSelectedTask();
@@ -962,6 +979,8 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                       expanded: true,
                       onToggleExpand: () =>
                           setState(() => _inspectorExpanded = false),
+                      onInspectTask: (TaskSummary t) =>
+                          _inspectTask(t, isDesktop),
                       onClose: () {
                         setState(() => _inspectorExpanded = false);
                         widget.tasksController.clearSelectedTask();
@@ -1123,6 +1142,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
           workspaceId: workspaceId,
           workspacesController: widget.workspacesController,
           tasksController: widget.tasksController,
+          planningController: widget.planningController,
           searchQuery: _searchQuery,
           onInspectTask: (TaskSummary t) => _inspectTask(t, isDesktop),
         );

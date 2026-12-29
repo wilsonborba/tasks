@@ -255,11 +255,21 @@ class _AiDraftsViewState extends State<AiDraftsView> {
     if (!mounted) {
       return;
     }
+    final DateTime now = DateTime.now();
+    final String hh = now.hour.toString().padLeft(2, '0');
+    final String mm = now.minute.toString().padLeft(2, '0');
+    final String ss = now.second.toString().padLeft(2, '0');
+    final String stamp = '$hh:$mm:$ss';
+
     if (ctrl.errorMessage != null && ctrl.errorMessage!.trim().isNotEmpty) {
+      final String err = ctrl.errorMessage!.trim();
       setState(() {
-        _banner = ctrl.errorMessage!.trim();
+        _banner = '$err ($stamp)';
         _bannerIsError = true;
       });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(err)));
       return;
     }
     if (_loadedDetailId != null &&
@@ -271,14 +281,32 @@ class _AiDraftsViewState extends State<AiDraftsView> {
     }
     final int pendingCount = ctrl.pendingDrafts.length;
     final int totalCount = ctrl.drafts.length;
+    final String msg = pendingCount > 0
+        ? 'Drafts refreshed ($stamp): $pendingCount pending review ($totalCount total).'
+        : (totalCount > 0
+            ? 'Up to date ($stamp): 0 pending drafts ($totalCount in Applied/Discarded).'
+            : 'Up to date ($stamp): 0 AI drafts found.');
     setState(() {
       _bannerIsError = false;
-      _banner = pendingCount > 0
-          ? 'Drafts refreshed: $pendingCount pending review ($totalCount total).'
-          : (totalCount > 0
-              ? 'Up to date: 0 pending drafts ($totalCount in Applied/Discarded).'
-              : 'Up to date: 0 AI drafts found.');
+      _banner = msg;
     });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          action: pendingCount == 0 && totalCount > 0 && _filterStatus != null
+              ? SnackBarAction(
+                  label: 'View All',
+                  onPressed: () {
+                    if (mounted) {
+                      setState(() => _filterStatus = null);
+                    }
+                  },
+                )
+              : null,
+        ),
+      );
   }
 
   @override
@@ -314,12 +342,15 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                 : null;
         final double viewportWidth = MediaQuery.sizeOf(context).width;
 
-        return SingleChildScrollView(
-          padding: EdgeInsets.all(
-            AsodyaSpacing.isMobile(viewportWidth)
-                ? AsodyaSpacing.md
-                : AsodyaSpacing.lg,
-          ),
+        return RefreshIndicator(
+          onRefresh: _refreshDrafts,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.all(
+              AsodyaSpacing.isMobile(viewportWidth)
+                  ? AsodyaSpacing.md
+                  : AsodyaSpacing.lg,
+            ),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(
@@ -409,7 +440,7 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                     ),
                   ],
                   const SizedBox(height: AsodyaSpacing.lg),
-                  if (ctrl.isLoading && filtered.isEmpty)
+                  if (ctrl.isLoading && ctrl.drafts.isEmpty && _banner == null)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: AsodyaSpacing.xxl),
                       child: Center(child: CircularProgressIndicator()),
@@ -418,11 +449,23 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                     AsodyaEmptyState(
                       state: AsodyaVisualState.emptyTasks,
                       title: 'AI Drafts inbox is clear',
-                      body:
-                          'Select text in Annotations to generate task drafts for review here.',
+                      body: _filterStatus == DraftStatus.pendingReview &&
+                              ctrl.drafts.isNotEmpty
+                          ? 'No pending drafts right now. ${ctrl.drafts.length} previous draft(s) are in Applied or Discarded.'
+                          : 'Select text in Annotations to generate task drafts for review here.',
                       primaryActionLabel:
                           ctrl.isLoading ? 'Refreshing...' : 'Refresh Drafts',
                       onPrimaryAction: ctrl.isLoading ? null : _refreshDrafts,
+                      secondaryActionLabel:
+                          _filterStatus == DraftStatus.pendingReview &&
+                                  ctrl.drafts.isNotEmpty
+                              ? 'View All (${ctrl.drafts.length})'
+                              : null,
+                      onSecondaryAction:
+                          _filterStatus == DraftStatus.pendingReview &&
+                                  ctrl.drafts.isNotEmpty
+                              ? () => setState(() => _filterStatus = null)
+                              : null,
                     )
                   else
                     LayoutBuilder(
@@ -482,6 +525,7 @@ class _AiDraftsViewState extends State<AiDraftsView> {
                 ],
               ),
             ),
+          ),
           ),
         );
       },

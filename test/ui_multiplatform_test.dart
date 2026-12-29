@@ -394,7 +394,9 @@ class _StubWorkspacesRepo implements WorkspacesRepository {
     final TaskList updated = TaskList(
       id: existing.id,
       workspaceId: existing.workspaceId,
-      projectId: existing.projectId,
+      projectId: request.projectId.isPresent
+          ? request.projectId.value
+          : existing.projectId,
       listGroupId: existing.listGroupId,
       name: request.name ?? existing.name,
       visibility: existing.visibility,
@@ -449,6 +451,7 @@ class _StubWorkspacesRepo implements WorkspacesRepository {
     final TaskList l = TaskList(
       id: 'list-${lists.length + 1}',
       workspaceId: workspaceId,
+      projectId: request.projectId,
       name: request.name,
       visibility: 'private',
       position: lists.length,
@@ -524,15 +527,20 @@ class _StubTasksRepo implements TasksRepository {
     );
   }
 
+  int _nextCreatedId = 100;
+
   @override
   Future<TaskDetail> createTask(
     String workspaceId,
     CreateTaskRequest request,
   ) async {
+    _nextCreatedId += 1;
     final TaskSummary created = _task(
-      't-${tasks.length + 10}',
+      't-$_nextCreatedId',
       title: request.title,
       parentTaskId: request.parentTaskId,
+      projectId: request.projectId,
+      listId: request.listId,
       status: request.status ?? TaskStatus.todo,
     );
     if (request.parentTaskId != null) {
@@ -547,11 +555,28 @@ class _StubTasksRepo implements TasksRepository {
 
   @override
   Future<TaskDetail> getTask(String taskId) async {
-    final TaskSummary found = tasks.firstWhere(
-      (TaskSummary t) => t.id == taskId,
-      orElse: () => _task(taskId),
+    TaskSummary? found;
+    for (final TaskSummary t in tasks) {
+      if (t.id == taskId) {
+        found = t;
+        break;
+      }
+    }
+    if (found == null) {
+      for (final List<TaskSummary> bucket in subtasks.values) {
+        for (final TaskSummary s in bucket) {
+          if (s.id == taskId) {
+            found = s;
+            break;
+          }
+        }
+        if (found != null) break;
+      }
+    }
+    return TaskDetail(
+      summary: found ?? _task(taskId),
+      description: 'Initial task notes.',
     );
-    return TaskDetail(summary: found, description: 'Initial task notes.');
   }
 
   @override
@@ -605,6 +630,10 @@ class _StubTasksRepo implements TasksRepository {
   @override
   Future<void> deleteTask(String taskId) async {
     tasks.removeWhere((TaskSummary t) => t.id == taskId);
+    subtasks.remove(taskId);
+    for (final List<TaskSummary> bucket in subtasks.values) {
+      bucket.removeWhere((TaskSummary t) => t.id == taskId);
+    }
   }
 
   @override
@@ -921,8 +950,13 @@ class _StubPlanningRepo implements PlanningRepository {
 }
 
 class _StubDraftsRepo implements DraftsRepository {
-  AiDraftSummary _summary(DraftStatus status) => AiDraftSummary(
-        id: 'draft-1',
+  _StubDraftsRepo({this.initialDraftStatuses});
+
+  final List<DraftStatus>? initialDraftStatuses;
+
+  AiDraftSummary _summary(DraftStatus status, {String id = 'draft-1'}) =>
+      AiDraftSummary(
+        id: id,
         ownerAppId: 'annotations',
         userUuidId: 'user-uuid-42',
         sourceNoteId: 'note-88',
@@ -943,8 +977,16 @@ class _StubDraftsRepo implements DraftsRepository {
   ];
 
   @override
-  Future<List<AiDraftSummary>> listDrafts({DraftStatus? status}) async =>
-      <AiDraftSummary>[_summary(DraftStatus.pendingReview)];
+  Future<List<AiDraftSummary>> listDrafts({DraftStatus? status}) async {
+    final List<DraftStatus> statuses =
+        initialDraftStatuses ?? const <DraftStatus>[DraftStatus.pendingReview];
+    final List<AiDraftSummary> all = <AiDraftSummary>[
+      for (int i = 0; i < statuses.length; i++)
+        _summary(statuses[i], id: 'draft-${i + 1}'),
+    ];
+    if (status == null) return all;
+    return all.where((AiDraftSummary d) => d.status == status).toList();
+  }
 
   @override
   Future<AiDraftDetail> getDraft(String draftId) async => AiDraftDetail(
@@ -3164,6 +3206,240 @@ void main() {
               .any((TaskSummary t) => t.id == 't-2'),
           isFalse,
         );
+      },
+    );
+
+    testWidgets(
+      'TASKS.HIERARCHY.01 renders two-tier Standalone Lists vs Projects tree and inline Role/Goal bindings',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(1440, 960));
+        final _StubWorkspacesRepo wsRepo = _StubWorkspacesRepo();
+        wsRepo.lists.add(
+          const TaskList(
+            id: 'list-child-1',
+            workspaceId: 'ws-personal',
+            projectId: 'proj-1',
+            name: 'Sprint Backlog',
+            visibility: 'private',
+            position: 1,
+            createdAt: '2026-12-27T00:00:00Z',
+            updatedAt: '2026-12-27T00:00:00Z',
+          ),
+        );
+        final _StubTasksRepo tasksRepo = _StubTasksRepo();
+        tasksRepo.tasks.add(
+          _task(
+            't-sprint',
+            title: 'Ship sprint API',
+            projectId: 'proj-1',
+            listId: 'list-child-1',
+          ),
+        );
+        final TasksAppContainer container = _buildContainer(
+          authRepo: _StubAuthRepo(
+            session: const AuthSessionUser(
+              userUuidId: 'user-uuid-42',
+              email: 'wilson@asodya.com',
+              firstName: 'Wilson',
+            ),
+          ),
+          workspacesRepo: wsRepo,
+          tasksRepo: tasksRepo,
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          TasksApp(
+            key: const ValueKey<String>('tasks_two_tier_hierarchy'),
+            container: container,
+            initialVersionInfo: _testVersion,
+            isWebOverride: true,
+            initialRoute: '/workspace',
+            avatarImageProviderOverride: MemoryImage(_transparentPng),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(AsodyaWorkspaceShell.navItemKey('board')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('STANDALONE LISTS'), findsOneWidget);
+        expect(find.text('PROJECTS'), findsOneWidget);
+        expect(
+          find.byKey(TasksKanbanView.listTreeNodeKey('list-1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(TasksKanbanView.projectTreeNodeKey('proj-1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(TasksKanbanView.listTreeNodeKey('list-child-1')),
+          findsOneWidget,
+        );
+
+        // Select child list under project -> shows breadcrumb + inline Role/Goal binding actions.
+        await tester.tap(
+          find.byKey(TasksKanbanView.listTreeNodeKey('list-child-1')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('+ Bind Role'), findsOneWidget);
+        expect(find.text('+ Link Goal'), findsOneWidget);
+        expect(find.text('Ship sprint API'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TASKS.SUBTASKS.DEEP.01 creates and deletes 3-level nested subtasks from TaskDetailInspector',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(1440, 960));
+        final _StubTasksRepo tasksRepo = _StubTasksRepo();
+        final TasksAppContainer container = _buildContainer(
+          authRepo: _StubAuthRepo(
+            session: const AuthSessionUser(
+              userUuidId: 'user-uuid-42',
+              email: 'wilson@asodya.com',
+              firstName: 'Wilson',
+            ),
+          ),
+          tasksRepo: tasksRepo,
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          TasksApp(
+            key: const ValueKey<String>('tasks_deep_nested_subtasks'),
+            container: container,
+            initialVersionInfo: _testVersion,
+            isWebOverride: true,
+            initialRoute: '/workspace',
+            avatarImageProviderOverride: MemoryImage(_transparentPng),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Write release checklist'));
+        await tester.pumpAndSettle();
+        expect(find.text('Verify checksums'), findsOneWidget);
+
+        // Add nested child (Level 2) under sub-1.
+        final Finder addNestedBtn = find.byKey(
+          const ValueKey<String>('task_inspector_add_nested_subtask_sub-1'),
+        );
+        await tester.ensureVisible(addNestedBtn);
+        await tester.tap(addNestedBtn);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          'Verify SHA256SUMS signature',
+        );
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Add'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Verify SHA256SUMS signature'), findsOneWidget);
+
+        final List<TaskSummary> grandChildren =
+            container.tasksController.subtasksFor('sub-1');
+        expect(grandChildren, hasLength(1));
+        final String grandChildId = grandChildren.first.id;
+
+        // Delete the grandchild subtask via its inline trash button.
+        final Finder deleteGrandChildBtn = find.byKey(
+          ValueKey<String>('task_inspector_delete_subtask_$grandChildId'),
+        );
+        await tester.ensureVisible(deleteGrandChildBtn);
+        await tester.tap(deleteGrandChildBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Delete'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Verify SHA256SUMS signature'), findsNothing);
+        expect(container.tasksController.subtasksFor('sub-1'), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'TASKS.DRAFTS.REFRESH.01 shows timestamped SnackBar and View All action when 0 pending drafts exist',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(412, 915));
+        final _StubDraftsRepo draftsRepo = _StubDraftsRepo(
+          initialDraftStatuses: const <DraftStatus>[
+            DraftStatus.applied,
+            DraftStatus.discarded,
+          ],
+        );
+        final TasksAppContainer container = _buildContainer(
+          authRepo: _StubAuthRepo(
+            session: const AuthSessionUser(
+              userUuidId: 'user-uuid-42',
+              email: 'wilson@asodya.com',
+              firstName: 'Wilson',
+            ),
+          ),
+          draftsRepo: draftsRepo,
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          TasksApp(
+            key: const ValueKey<String>('tasks_mobile_drafts_refresh'),
+            container: container,
+            initialVersionInfo: _testVersion,
+            isWebOverride: false,
+            initialRoute: '/workspace',
+            avatarImageProviderOverride: MemoryImage(_transparentPng),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AsodyaTheme.dark(),
+            home: Scaffold(
+              body: AiDraftsView(
+                workspaceId: 'ws-personal',
+                draftsController: container.draftsController,
+                onDraftApplied: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('View All (2)'), findsOneWidget);
+        expect(find.text('Refresh Drafts'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Refresh Drafts'));
+        await tester.tap(find.text('Refresh Drafts'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('0 pending drafts (2 in Applied/Discarded)'),
+          findsWidgets,
+        );
+        expect(find.byType(SnackBar), findsOneWidget);
+
+        // Tap the SnackBar's "View All" action to inspect applied/discarded drafts.
+        await tester.tap(
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.text('View All'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('AI Drafts inbox is clear'), findsNothing);
       },
     );
 

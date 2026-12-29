@@ -741,7 +741,9 @@ class TasksController extends ChangeNotifier {
         ..._tasks,
       ]);
     }
-    _selectedTask = created;
+    if (created.summary.parentTaskId == null || _selectedTask == null) {
+      _selectedTask = created;
+    }
     notifyListeners();
     return created;
   }

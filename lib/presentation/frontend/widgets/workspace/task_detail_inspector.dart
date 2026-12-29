@@ -33,6 +33,7 @@ class TaskDetailInspector extends StatefulWidget {
     this.planningController,
     this.expanded = false,
     this.onToggleExpand,
+    this.onInspectTask,
   });
 
   static const Key inspectorKey = ValueKey<String>('task_detail_inspector');
@@ -73,6 +74,7 @@ class TaskDetailInspector extends StatefulWidget {
   final VoidCallback? onToggleExpand;
   final VoidCallback onClose;
   final ValueChanged<String> onOpenPublicRoute;
+  final ValueChanged<TaskSummary>? onInspectTask;
 
   @override
   State<TaskDetailInspector> createState() => _TaskDetailInspectorState();
@@ -95,6 +97,7 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
   bool _updatingLinks = false;
   String? _feedback;
   bool _feedbackIsError = false;
+  final Set<String> _expandedSubtasks = <String>{};
 
   @override
   void initState() {
@@ -393,23 +396,295 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
     }
   }
 
-  Future<void> _addSubtask() async {
-    final String title = _subtaskController.text.trim();
-    if (title.isEmpty) {
-      return;
+  Future<void> _addSubtask({TaskSummary? underParent}) async {
+    final String parentId = underParent?.id ?? widget.task.id;
+    String title;
+    if (underParent == null) {
+      title = _subtaskController.text.trim();
+      if (title.isEmpty) {
+        return;
+      }
+    } else {
+      String raw = '';
+      final bool? ok = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          title: Text('Add subtask under "${underParent.title}"'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: TextFormField(
+              decoration: const InputDecoration(labelText: 'Subtask title'),
+              autofocus: true,
+              onChanged: (String v) => raw = v,
+              onFieldSubmitted: (_) => Navigator.of(dialogContext).pop(true),
+            ),
+          ),
+          actions: <Widget>[
+            AsodyaButton(
+              label: 'Cancel',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.secondary,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+            ),
+            AsodyaButton(
+              label: 'Add',
+              size: AsodyaButtonSize.small,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+            ),
+          ],
+        ),
+      );
+      title = raw.trim();
+      if (ok != true || title.isEmpty || !mounted) {
+        return;
+      }
     }
     await widget.tasksController.createTask(
-      widget.task.summary.workspaceId,
+      underParent?.workspaceId ?? widget.task.summary.workspaceId,
       CreateTaskRequest(
         title: title,
-        parentTaskId: widget.task.id,
-        listId: widget.task.summary.listId,
-        projectId: widget.task.summary.projectId,
+        parentTaskId: parentId,
+        listId: underParent?.listId ?? widget.task.summary.listId,
+        projectId: underParent?.projectId ?? widget.task.summary.projectId,
       ),
     );
     if (mounted) {
-      _subtaskController.clear();
+      if (underParent == null) {
+        _subtaskController.clear();
+      } else {
+        setState(() => _expandedSubtasks.add(underParent.id));
+        await widget.tasksController.loadSubtasks(
+          underParent.id,
+          workspaceId: underParent.workspaceId,
+        );
+      }
     }
+  }
+
+  Future<void> _toggleExpandSubtask(TaskSummary sub) async {
+    if (_expandedSubtasks.contains(sub.id)) {
+      setState(() => _expandedSubtasks.remove(sub.id));
+      return;
+    }
+    setState(() => _expandedSubtasks.add(sub.id));
+    try {
+      await widget.tasksController.loadSubtasks(
+        sub.id,
+        workspaceId: sub.workspaceId,
+      );
+    } catch (_) {
+      // Nested subtasks remain empty if unavailable.
+    }
+  }
+
+  Future<void> _confirmDeleteSubtask(TaskSummary sub) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Delete subtask?'),
+          content: Text(
+            'Delete "${sub.title}" and any nested subtasks permanently?',
+          ),
+          actions: <Widget>[
+            AsodyaButton(
+              label: 'Cancel',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.secondary,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+            ),
+            AsodyaButton(
+              key: ValueKey<String>('task_inspector_confirm_delete_${sub.id}'),
+              label: 'Delete',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.danger,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    try {
+      await widget.tasksController.deleteTask(sub.id);
+      if (mounted) {
+        setState(() {
+          _expandedSubtasks.remove(sub.id);
+          _feedback = 'Deleted subtask "${sub.title}".';
+          _feedbackIsError = false;
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _feedback = e.text;
+          _feedbackIsError = true;
+        });
+      }
+    }
+  }
+
+  List<Widget> _buildSubtaskTreeNodes(
+    BuildContext context,
+    AsodyaColorTokens tokens,
+    TextTheme textTheme,
+    List<TaskSummary> items,
+    int depth,
+  ) {
+    final List<Widget> widgets = <Widget>[];
+    for (final TaskSummary sub in items) {
+      final bool isExpanded = _expandedSubtasks.contains(sub.id);
+      final List<TaskSummary> nested =
+          widget.tasksController.subtasksFor(sub.id);
+      widgets.add(
+        Padding(
+          padding: EdgeInsets.only(left: depth * 18.0, bottom: 2),
+          child: Container(
+            key: ValueKey<String>('task_inspector_subtask_row_${sub.id}'),
+            decoration: BoxDecoration(
+              color: depth > 0
+                  ? tokens.surfaceL2.withValues(alpha: 0.45)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: depth > 0
+                  ? Border(
+                      left: BorderSide(
+                        color: tokens.border,
+                        width: 2,
+                      ),
+                    )
+                  : null,
+            ),
+            child: Row(
+              children: <Widget>[
+                IconButton(
+                  key: ValueKey<String>('task_inspector_expand_sub_${sub.id}'),
+                  tooltip: isExpanded ? 'Collapse subtasks' : 'Expand subtasks',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 28),
+                  onPressed: () => _toggleExpandSubtask(sub),
+                  icon: Icon(
+                    isExpanded
+                        ? Icons.keyboard_arrow_down
+                        : Icons.keyboard_arrow_right,
+                    size: 16,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+                SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Checkbox(
+                    value: sub.isCompleted,
+                    visualDensity: VisualDensity.compact,
+                    onChanged: (_) =>
+                        widget.tasksController.toggleTaskCompleted(sub),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: widget.onInspectTask == null
+                        ? null
+                        : () => widget.onInspectTask!(sub),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 6,
+                        horizontal: 2,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              sub.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodyMedium?.copyWith(
+                                decoration: sub.isCompleted
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
+                            ),
+                          ),
+                          if (nested.isNotEmpty) ...<Widget>[
+                            const SizedBox(width: 4),
+                            AsodyaBadge(
+                              label: '${nested.length}',
+                              tone: AsodyaBadgeTone.neutral,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  key: ValueKey<String>(
+                    'task_inspector_add_nested_subtask_${sub.id}',
+                  ),
+                  tooltip: 'Add nested subtask',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  onPressed: () => _addSubtask(underParent: sub),
+                  icon: AsodyaIcon(
+                    AsodyaIcons.add,
+                    size: 14,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+                IconButton(
+                  key: ValueKey<String>(
+                    'task_inspector_delete_subtask_${sub.id}',
+                  ),
+                  tooltip: 'Delete subtask',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  onPressed: () => _confirmDeleteSubtask(sub),
+                  icon: AsodyaIcon(
+                    AsodyaIcons.delete,
+                    size: 14,
+                    color: tokens.semantic.danger.restInk,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (isExpanded && depth < 5) {
+        if (nested.isEmpty) {
+          widgets.add(
+            Padding(
+              padding: EdgeInsets.only(
+                left: (depth + 1) * 18.0 + 30,
+                bottom: 4,
+              ),
+              child: Text(
+                'No nested subtasks yet.',
+                style: textTheme.labelSmall?.copyWith(color: tokens.inkMuted),
+              ),
+            ),
+          );
+        } else {
+          widgets.addAll(
+            _buildSubtaskTreeNodes(
+              context,
+              tokens,
+              textTheme,
+              nested,
+              depth + 1,
+            ),
+          );
+        }
+      }
+    }
+    return widgets;
   }
 
   Future<void> _openRecurrenceBuilder() async {
@@ -505,9 +780,29 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
     TextTheme textTheme,
     List<TaskSummary> subtasks,
   ) {
+    final String? parentId = widget.task.summary.parentTaskId;
+    final TaskSummary? parentTask = parentId == null || parentId.isEmpty
+        ? null
+        : widget.tasksController.allLoadedTasks
+            .where((TaskSummary t) => t.id == parentId)
+            .firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        if (parentTask != null && widget.onInspectTask != null) ...<Widget>[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: AsodyaButton(
+              key: ValueKey<String>('task_inspector_parent_back_${parentTask.id}'),
+              label: 'Parent: ${parentTask.title}',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.ghost,
+              leading: const Icon(Icons.subdirectory_arrow_left, size: 14),
+              onPressed: () => widget.onInspectTask!(parentTask),
+            ),
+          ),
+          const SizedBox(height: AsodyaSpacing.xs),
+        ],
         TextField(
           controller: _titleController,
           style: widget.expanded ? textTheme.headlineSmall : null,
@@ -590,20 +885,7 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
           ],
         ),
         const SizedBox(height: AsodyaSpacing.sm),
-        for (final TaskSummary sub in subtasks)
-          CheckboxListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            value: sub.isCompleted,
-            title: Text(
-              sub.title,
-              style: textTheme.bodyMedium?.copyWith(
-                decoration:
-                    sub.isCompleted ? TextDecoration.lineThrough : null,
-              ),
-            ),
-            onChanged: (_) => widget.tasksController.toggleTaskCompleted(sub),
-          ),
+        ..._buildSubtaskTreeNodes(context, tokens, textTheme, subtasks, 0),
       ],
     );
   }
