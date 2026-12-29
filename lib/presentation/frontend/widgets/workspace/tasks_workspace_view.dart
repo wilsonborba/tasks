@@ -219,11 +219,9 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
             ? widget.initialDraftId!.trim()
             : restoredDraftId;
 
-    final String? wsId =
-        _workspaceFilterId ?? widget.workspacesController.activeWorkspaceId;
     await Future.wait<void>(<Future<void>>[
       _loadSectionTasks(_activeSectionId, workspaceFilterId: _workspaceFilterId),
-      widget.planningController.loadAll(workspaceId: wsId),
+      widget.planningController.loadAll(workspaceId: _workspaceFilterId),
       widget.draftsController.loadDrafts(),
     ]);
     if (!mounted) {
@@ -326,7 +324,10 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
         selectedTaskId: null,
         updateSelectedTask: true,
       );
-      await _loadSectionTasks(_activeSectionId, workspaceFilterId: null);
+      await Future.wait<void>(<Future<void>>[
+        _loadSectionTasks(_activeSectionId, workspaceFilterId: null),
+        widget.planningController.loadAll(workspaceId: null),
+      ]);
       return;
     }
 
@@ -1143,6 +1144,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
       case 'board':
         return TasksKanbanView(
           workspaceId: workspaceId,
+          filterWorkspaceId: _workspaceFilterId,
           workspacesController: widget.workspacesController,
           tasksController: widget.tasksController,
           planningController: widget.planningController,
@@ -1175,6 +1177,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
         return TasksHorizonListView(
           workspaceId: workspaceId,
           filterWorkspaceId: _workspaceFilterId,
+          workspacesController: widget.workspacesController,
           tasksController: widget.tasksController,
           planningController: widget.planningController,
           searchQuery: _searchQuery,
