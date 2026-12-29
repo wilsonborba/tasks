@@ -656,6 +656,32 @@ class TasksApiClient {
     return env.data;
   }
 
+  /// On-demand paginated task search via `GET /tasks/search` (supports
+  /// workspace scope, keyword filter, cursor pagination, and subtree exclusion).
+  Future<TaskSearchPage> searchTasks({
+    String? query,
+    String? workspaceId,
+    String? excludeTaskId,
+    int limit = 25,
+    String? cursor,
+  }) async {
+    final Map<String, String> params = <String, String>{
+      'limit': '$limit',
+      if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+      if (workspaceId != null && workspaceId.trim().isNotEmpty)
+        'workspace_id': workspaceId.trim(),
+      if (excludeTaskId != null && excludeTaskId.trim().isNotEmpty)
+        'exclude_task_id': excludeTaskId.trim(),
+      if (cursor != null && cursor.trim().isNotEmpty) 'cursor': cursor.trim(),
+    };
+    final ApiEnvelope<TaskSearchPage> env =
+        await transport.getEnvelope<TaskSearchPage>(
+      settings.tasksApiUri('/tasks/search', queryParameters: params),
+      (Object? raw) => TaskSearchPage.fromJson(requireJsonMap(raw)),
+    );
+    return env.data;
+  }
+
   /// Alias for cross-workspace aggregation via `GET /tasks`.
   Future<TaskPage> listTasks([TaskListQuery? query]) =>
       listUnifiedTasks(query);

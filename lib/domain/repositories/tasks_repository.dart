@@ -337,6 +337,22 @@ class RemoteTasksRepository implements TasksRepository {
   Future<TaskPage> listUnifiedTasks([TaskListQuery? query]) =>
       api.listUnifiedTasks(query);
 
+  /// Paginated server-side task search via `GET /tasks/search`.
+  Future<TaskSearchPage> searchTasks({
+    String? query,
+    String? workspaceId,
+    String? excludeTaskId,
+    int limit = 25,
+    String? cursor,
+  }) =>
+      api.searchTasks(
+        query: query,
+        workspaceId: workspaceId,
+        excludeTaskId: excludeTaskId,
+        limit: limit,
+        cursor: cursor,
+      );
+
   @override
   Future<TaskPage> listWorkspaceTasks(
     String workspaceId, [

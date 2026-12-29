@@ -1053,6 +1053,104 @@ class TasksController extends ChangeNotifier {
     }
   }
 
+  /// On-demand paginated task search for the parent-task picker.
+  /// Delegates to `GET /tasks/search` when backed by [RemoteTasksRepository],
+  /// and falls back cleanly to local subtree-aware filtering in unit tests.
+  Future<TaskSearchPage> searchTasks({
+    String? query,
+    String? workspaceId,
+    String? excludeTaskId,
+    int limit = 25,
+    String? cursor,
+    Map<String, String> workspaceNames = const <String, String>{},
+    Map<String, String> projectNames = const <String, String>{},
+    Map<String, String> listNames = const <String, String>{},
+  }) async {
+    final TasksRepository repo = _repository;
+    if (repo is RemoteTasksRepository) {
+      return repo.searchTasks(
+        query: query,
+        workspaceId: workspaceId,
+        excludeTaskId: excludeTaskId,
+        limit: limit,
+        cursor: cursor,
+      );
+    }
+
+    final List<TaskSummary> pool = allLoadedTasks;
+    final Set<String> excluded = <String>{};
+    if (excludeTaskId != null && excludeTaskId.trim().isNotEmpty) {
+      final String rootId = excludeTaskId.trim();
+      excluded.add(rootId);
+      bool grew = true;
+      while (grew) {
+        grew = false;
+        for (final TaskSummary t in pool) {
+          if (t.parentTaskId != null &&
+              excluded.contains(t.parentTaskId) &&
+              excluded.add(t.id)) {
+            grew = true;
+          }
+        }
+      }
+    }
+
+    final String q = (query ?? '').trim().toLowerCase();
+    final List<TaskSummary> filtered = pool.where((TaskSummary t) {
+      if (excluded.contains(t.id)) {
+        return false;
+      }
+      if (workspaceId != null &&
+          workspaceId.trim().isNotEmpty &&
+          t.workspaceId != workspaceId.trim()) {
+        return false;
+      }
+      if (q.isNotEmpty && !t.title.toLowerCase().contains(q)) {
+        return false;
+      }
+      return true;
+    }).toList()
+      ..sort(
+        (TaskSummary a, TaskSummary b) => b.updatedAt.compareTo(a.updatedAt),
+      );
+
+    final int clampedLimit = limit.clamp(1, 50);
+    final int offset = int.tryParse((cursor ?? '').trim()) ?? 0;
+    final int safeOffset = offset < 0 ? 0 : offset;
+    final List<TaskSummary> slice = safeOffset >= filtered.length
+        ? const <TaskSummary>[]
+        : filtered.sublist(
+            safeOffset,
+            (safeOffset + clampedLimit).clamp(0, filtered.length),
+          );
+    final int nextOffset = safeOffset + slice.length;
+    final bool more = nextOffset < filtered.length;
+
+    return TaskSearchPage(
+      items: slice
+          .map(
+            (TaskSummary t) => TaskSearchItem(
+              id: t.id,
+              workspaceId: t.workspaceId,
+              workspaceName: workspaceNames[t.workspaceId] ?? t.workspaceId,
+              projectId: t.projectId,
+              projectName:
+                  t.projectId == null ? null : projectNames[t.projectId!],
+              listId: t.listId,
+              listName: t.listId == null ? null : listNames[t.listId!],
+              parentTaskId: t.parentTaskId,
+              title: t.title,
+              status: t.status,
+              dueDate: t.dueDate,
+              updatedAt: t.updatedAt,
+            ),
+          )
+          .toList(growable: false),
+      nextCursor: more ? '$nextOffset' : null,
+      hasMore: more,
+    );
+  }
+
   Future<void> loadMore({String? workspaceId}) async {
     if (!_hasMore || _nextCursor == null || _loading) {
       return;

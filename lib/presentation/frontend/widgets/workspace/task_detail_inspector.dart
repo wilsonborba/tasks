@@ -16,6 +16,7 @@ import '../../../../domain/models/task_models.dart';
 import '../../../../domain/models/workspace_models.dart';
 import '../../../../domain/services/recurrence_engine.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
+import '../../components/parent_task_picker_sheet.dart';
 import '../../handlers/tasks_ui_formatters.dart';
 import 'public_share_sheet.dart';
 import 'recurrence_builder_sheet.dart';
@@ -102,6 +103,7 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
   String? _projectId;
   String? _listId;
   String? _parentTaskId;
+  String? _parentTaskTitle;
   late TaskStatus _status;
   late int _priority;
   late bool _isImportant;
@@ -369,9 +371,51 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
       _projectId = null;
       _listId = null;
       _parentTaskId = null;
+      _parentTaskTitle = null;
     });
     if (widget.workspacesController != null) {
       await widget.workspacesController!.ensureWorkspaceLoaded(nextWorkspaceId);
+    }
+  }
+
+  Future<void> _pickParentTask() async {
+    final ParentTaskPickerResult? result = await showParentTaskPicker(
+      context,
+      tasksController: widget.tasksController,
+      workspacesController: widget.workspacesController,
+      initialWorkspaceId: _workspaceId,
+      selectedParentId: _parentTaskId,
+      excludeTaskId: widget.task.id,
+      title: 'Select Parent Task',
+    );
+    if (result == null || !mounted) {
+      return;
+    }
+    if (result.cleared) {
+      setState(() {
+        _parentTaskId = null;
+        _parentTaskTitle = null;
+      });
+      return;
+    }
+    final ParentTaskSelection? picked = result.selection;
+    if (picked == null) {
+      return;
+    }
+    final bool workspaceSwitched = picked.workspaceId.isNotEmpty &&
+        picked.workspaceId != _workspaceId;
+    setState(() {
+      _parentTaskId = picked.taskId;
+      _parentTaskTitle = picked.title;
+      if (workspaceSwitched) {
+        _workspaceId = picked.workspaceId;
+        _projectId = picked.projectId;
+        _listId = picked.listId;
+      }
+    });
+    if (workspaceSwitched && widget.workspacesController != null) {
+      await widget.workspacesController!
+          .ensureWorkspaceLoaded(picked.workspaceId);
     }
   }
 
@@ -1173,10 +1217,6 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
         _listId != null && wsLists.any((TaskList l) => l.id == _listId)
             ? _listId
             : null;
-    final String? validParentId = _parentTaskId != null &&
-            parentCandidates.any((TaskSummary t) => t.id == _parentTaskId)
-        ? _parentTaskId
-        : null;
 
     final UserRoleBinding? directRole = planCtrl?.directRoleBinding(
       RoleTargetType.task,
@@ -1397,33 +1437,71 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
             ],
           ),
           const SizedBox(height: AsodyaSpacing.sm),
-          KeyedSubtree(
-            key: TaskDetailInspector.parentTaskDropdownKey,
-            child: DropdownButtonFormField<String?>(
-              key: ValueKey<String>(
-                'parent_${widget.task.id}_${_workspaceId}_$validParentId',
-              ),
-              initialValue: validParentId,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Parent Task'),
-              items: <DropdownMenuItem<String?>>[
-                const DropdownMenuItem<String?>(
-                  value: null,
-                  child: Text('None (top-level task)'),
-                ),
-                for (final TaskSummary candidate in parentCandidates)
-                  DropdownMenuItem<String?>(
-                    value: candidate.id,
+          Builder(
+            builder: (BuildContext context) {
+              final TaskSummary? loadedParent = _parentTaskId == null
+                  ? null
+                  : parentCandidates
+                      .where((TaskSummary t) => t.id == _parentTaskId)
+                      .firstOrNull;
+              final String parentLabel = _parentTaskId == null
+                  ? 'None (top-level task)'
+                  : (loadedParent?.title ??
+                      (_parentTaskTitle?.trim().isNotEmpty == true
+                          ? _parentTaskTitle!.trim()
+                          : 'Parent task selected'));
+              return KeyedSubtree(
+                key: TaskDetailInspector.parentTaskDropdownKey,
+                child: InkWell(
+                  borderRadius: AsodyaRadius.controlBorder,
+                  onTap: _pickParentTask,
+                  child: InputDecorator(
+                    decoration: InputDecoration(
+                      labelText: 'Parent Task',
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (_parentTaskId != null)
+                            IconButton(
+                              tooltip: 'Clear parent task',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => setState(() {
+                                _parentTaskId = null;
+                                _parentTaskTitle = null;
+                              }),
+                              icon: AsodyaIcon(
+                                AsodyaIcons.close,
+                                size: 14,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              right: AsodyaSpacing.sm,
+                            ),
+                            child: Icon(
+                              Icons.search,
+                              size: 16,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     child: Text(
-                      candidate.title,
+                      parentLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: _parentTaskId == null
+                            ? tokens.inkMuted
+                            : tokens.inkPrimary,
+                      ),
                     ),
                   ),
-              ],
-              onChanged: (String? next) =>
-                  setState(() => _parentTaskId = next),
-            ),
+                ),
+              );
+            },
           ),
         ],
 
