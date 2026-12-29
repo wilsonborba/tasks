@@ -108,12 +108,14 @@ abstract interface class TasksRepository {
     UpdateTaskVisibilityRequest request,
   );
   Future<PublicTaskView> getPublicTask(String publicShareId);
+  Future<List<Attachment>> listAttachments(String taskId);
   Future<Attachment> uploadAttachment({
     required String taskId,
     required String filename,
     required Uint8List bytes,
     String contentType = 'application/octet-stream',
   });
+  Future<void> deleteAttachment(String attachmentId);
 }
 
 /// Goals, Life Roles, Role Bindings, and Role Planning repository.
@@ -418,6 +420,10 @@ class RemoteTasksRepository implements TasksRepository {
       api.getPublicTask(publicShareId);
 
   @override
+  Future<List<Attachment>> listAttachments(String taskId) =>
+      api.listAttachments(taskId);
+
+  @override
   Future<Attachment> uploadAttachment({
     required String taskId,
     required String filename,
@@ -430,6 +436,10 @@ class RemoteTasksRepository implements TasksRepository {
         bytes: bytes,
         contentType: contentType,
       );
+
+  @override
+  Future<void> deleteAttachment(String attachmentId) =>
+      api.deleteAttachment(attachmentId);
 }
 
 /// Default remote implementation of [PlanningRepository].

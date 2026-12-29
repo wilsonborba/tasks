@@ -2,7 +2,10 @@
 /// expanded editor mode, and Mobile/Tablet modal sheets.
 library;
 
+import 'dart:typed_data';
+
 import 'package:asodya_ui/asodya_ui.dart';
+import 'package:file_selector/file_selector.dart' as fs;
 import 'package:flutter/material.dart';
 
 import '../../../../core/api_envelope.dart';
@@ -34,6 +37,8 @@ class TaskDetailInspector extends StatefulWidget {
     this.expanded = false,
     this.onToggleExpand,
     this.onInspectTask,
+    this.onOpenUri,
+    this.onPickAttachmentOverride,
   });
 
   static const Key inspectorKey = ValueKey<String>('task_detail_inspector');
@@ -53,6 +58,10 @@ class TaskDetailInspector extends StatefulWidget {
       ValueKey<String>('task_inspector_subtask_input');
   static const Key addSubtaskButtonKey =
       ValueKey<String>('task_inspector_add_subtask');
+  static const Key attachFileButtonKey =
+      ValueKey<String>('task_inspector_attach_file');
+  static const Key rebaseConflictButtonKey =
+      ValueKey<String>('task_inspector_rebase_conflict_btn');
   static const Key openRecurrenceButtonKey =
       ValueKey<String>('task_inspector_open_recurrence');
   static const Key openPublicShareButtonKey =
@@ -75,6 +84,9 @@ class TaskDetailInspector extends StatefulWidget {
   final VoidCallback onClose;
   final ValueChanged<String> onOpenPublicRoute;
   final ValueChanged<TaskSummary>? onInspectTask;
+  final ValueChanged<Uri>? onOpenUri;
+  final Future<({String filename, Uint8List bytes, String contentType})?>
+      Function()? onPickAttachmentOverride;
 
   @override
   State<TaskDetailInspector> createState() => _TaskDetailInspectorState();
@@ -85,6 +97,7 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
   late TextEditingController _descriptionController;
   late TextEditingController _dueDateController;
   late TextEditingController _subtaskController;
+  late TaskDetail _syncedBaseline;
   late String _workspaceId;
   String? _projectId;
   String? _listId;
@@ -95,6 +108,8 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
   TaskHorizon? _horizon;
   bool _saving = false;
   bool _updatingLinks = false;
+  bool _syncingLatestRevision = false;
+  bool _revisionConflict = false;
   String? _feedback;
   bool _feedbackIsError = false;
   final Set<String> _expandedSubtasks = <String>{};
@@ -113,16 +128,17 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
   @override
   void didUpdateWidget(covariant TaskDetailInspector oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.task.id != widget.task.id ||
-        oldWidget.task.revision != widget.task.revision) {
+    if (oldWidget.task.id != widget.task.id) {
       _syncFromTask(widget.task);
-      if (oldWidget.task.id != widget.task.id) {
-        _loadAuxData();
-      }
+      _loadAuxData();
+    } else if (oldWidget.task.revision != widget.task.revision) {
+      _mergeFromUpdatedTask(widget.task);
     }
   }
 
   void _syncFromTask(TaskDetail detail) {
+    _syncedBaseline = detail;
+    _revisionConflict = false;
     _titleController.text = detail.summary.title;
     _descriptionController.text = detail.description ?? '';
     _dueDateController.text = formatShortIsoDate(detail.summary.dueDate);
@@ -135,6 +151,47 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
     _priority = detail.summary.priority;
     _isImportant = detail.summary.isImportant;
     _horizon = detail.summary.horizon;
+  }
+
+  /// Advances the inspector to a newer server revision without discarding
+  /// any form fields the user has edited locally.
+  void _mergeFromUpdatedTask(TaskDetail detail) {
+    final TaskDetail prev = _syncedBaseline;
+    if (_titleController.text == prev.summary.title) {
+      _titleController.text = detail.summary.title;
+    }
+    if (_descriptionController.text == (prev.description ?? '')) {
+      _descriptionController.text = detail.description ?? '';
+    }
+    if (_dueDateController.text == formatShortIsoDate(prev.summary.dueDate)) {
+      _dueDateController.text = formatShortIsoDate(detail.summary.dueDate);
+    }
+    if (_workspaceId == prev.summary.workspaceId) {
+      _workspaceId = detail.summary.workspaceId;
+    }
+    if (_projectId == prev.summary.projectId) {
+      _projectId = detail.summary.projectId;
+    }
+    if (_listId == prev.summary.listId) {
+      _listId = detail.summary.listId;
+    }
+    if (_parentTaskId == prev.summary.parentTaskId) {
+      _parentTaskId = detail.summary.parentTaskId;
+    }
+    if (_status == prev.summary.status) {
+      _status = detail.summary.status;
+    }
+    if (_priority == prev.summary.priority) {
+      _priority = detail.summary.priority;
+    }
+    if (_isImportant == prev.summary.isImportant) {
+      _isImportant = detail.summary.isImportant;
+    }
+    if (_horizon == prev.summary.horizon) {
+      _horizon = detail.summary.horizon;
+    }
+    _syncedBaseline = detail;
+    _revisionConflict = false;
   }
 
   Future<void> _loadAuxData() async {
@@ -153,6 +210,144 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
       await widget.tasksController.loadTaskScheduleAndReminders(widget.task.id);
     } catch (_) {
       // Schedule stays optional if unconfigured.
+    }
+    try {
+      await widget.tasksController.loadAttachments(widget.task.id);
+    } catch (_) {
+      // Attachments remain empty if unavailable.
+    }
+  }
+
+  static String _guessContentType(String filename, String? mimeType) {
+    final String? clean = mimeType?.trim();
+    if (clean != null && clean.isNotEmpty) {
+      return clean;
+    }
+    final String lower = filename.toLowerCase();
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.csv')) return 'text/csv';
+    if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text/plain';
+    if (lower.endsWith('.json')) return 'application/json';
+    if (lower.endsWith('.xlsx')) {
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    }
+    if (lower.endsWith('.zip')) return 'application/zip';
+    return 'application/octet-stream';
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  Future<void> _pickAndUploadAttachment() async {
+    if (widget.tasksController.isUploadingAttachment) {
+      return;
+    }
+    try {
+      final ({String filename, Uint8List bytes, String contentType})? picked;
+      if (widget.onPickAttachmentOverride != null) {
+        picked = await widget.onPickAttachmentOverride!();
+      } else {
+        final fs.XFile? file = await fs.openFile();
+        if (file == null) {
+          return;
+        }
+        final Uint8List bytes = await file.readAsBytes();
+        picked = (
+          filename: file.name.trim().isEmpty ? 'attachment.bin' : file.name,
+          bytes: bytes,
+          contentType: _guessContentType(file.name, file.mimeType),
+        );
+      }
+      if (picked == null || !mounted) {
+        return;
+      }
+      if (picked.bytes.isEmpty) {
+        setState(() {
+          _feedback = 'Selected file is empty.';
+          _feedbackIsError = true;
+        });
+        return;
+      }
+      final Attachment uploaded = await widget.tasksController.uploadAttachment(
+        taskId: widget.task.id,
+        filename: picked.filename,
+        bytes: picked.bytes,
+        contentType: picked.contentType,
+      );
+      if (mounted) {
+        setState(() {
+          _feedback = 'Attached "${uploaded.filename}".';
+          _feedbackIsError = false;
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _feedback = e.text;
+          _feedbackIsError = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _feedback = 'Could not attach file. Please try again.';
+          _feedbackIsError = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteAttachment(Attachment attachment) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Remove attachment?'),
+          content: Text('Remove "${attachment.filename}" from this task?'),
+          actions: <Widget>[
+            AsodyaButton(
+              label: 'Cancel',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.secondary,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+            ),
+            AsodyaButton(
+              label: 'Remove',
+              size: AsodyaButtonSize.small,
+              variant: AsodyaButtonVariant.danger,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    try {
+      await widget.tasksController.deleteAttachment(
+        widget.task.id,
+        attachment.id,
+      );
+      if (mounted) {
+        setState(() {
+          _feedback = 'Removed "${attachment.filename}".';
+          _feedbackIsError = false;
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _feedback = e.text;
+          _feedbackIsError = true;
+        });
+      }
     }
   }
 
@@ -239,20 +434,55 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
           description: descRaw.isEmpty
               ? const PatchValue<String>.clear()
               : PatchValue<String>.value(descRaw),
-          revision: widget.task.revision,
+          revision: widget.tasksController.selectedTask?.id == widget.task.id
+              ? widget.tasksController.selectedTask!.revision
+              : widget.task.revision,
         ),
       );
       if (mounted) {
         setState(() {
           _saving = false;
+          _revisionConflict = false;
           _feedback = 'Saved task changes.';
           _feedbackIsError = false;
         });
       }
     } on ApiException catch (e) {
       if (mounted) {
+        final bool isConflict =
+            e.statusCode == 409 || e.code == 'revision_conflict';
         setState(() {
           _saving = false;
+          _revisionConflict = isConflict;
+          _feedback = isConflict
+              ? 'This task changed in another session. Sync the latest version to keep your unsaved edits and save.'
+              : e.text;
+          _feedbackIsError = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _syncLatestRevisionKeepingEdits() async {
+    if (_syncingLatestRevision) return;
+    setState(() {
+      _syncingLatestRevision = true;
+    });
+    try {
+      await widget.tasksController.selectTask(widget.task.id);
+      if (mounted) {
+        setState(() {
+          _syncingLatestRevision = false;
+          _revisionConflict = false;
+          _feedback =
+              'Synced latest revision. Your unsaved edits were kept. Press Save to apply.';
+          _feedbackIsError = false;
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _syncingLatestRevision = false;
           _feedback = e.text;
           _feedbackIsError = true;
         });
@@ -841,12 +1071,30 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
         ),
         if (_feedback != null) ...<Widget>[
           const SizedBox(height: AsodyaSpacing.sm),
-          AsodyaBadge(
-            label: _feedback!,
-            tone: _feedbackIsError
-                ? AsodyaBadgeTone.danger
-                : AsodyaBadgeTone.success,
-            accentEdge: _feedbackIsError ? AsodyaAccentEdge.left : null,
+          Wrap(
+            spacing: AsodyaSpacing.sm,
+            runSpacing: AsodyaSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              AsodyaBadge(
+                label: _feedback!,
+                tone: _feedbackIsError
+                    ? AsodyaBadgeTone.danger
+                    : AsodyaBadgeTone.success,
+                accentEdge: _feedbackIsError ? AsodyaAccentEdge.left : null,
+              ),
+              if (_revisionConflict)
+                AsodyaButton(
+                  key: TaskDetailInspector.rebaseConflictButtonKey,
+                  label: 'Sync latest & keep my edits',
+                  size: AsodyaButtonSize.small,
+                  variant: AsodyaButtonVariant.secondary,
+                  loading: _syncingLatestRevision,
+                  onPressed: _syncingLatestRevision
+                      ? null
+                      : _syncLatestRevisionKeepingEdits,
+                ),
+            ],
           ),
         ],
         const SizedBox(height: AsodyaSpacing.lg),
@@ -1348,6 +1596,162 @@ class _TaskDetailInspectorState extends State<TaskDetailInspector> {
             ],
           ),
         ],
+
+        const SizedBox(height: AsodyaSpacing.lg),
+        Divider(height: 1, color: tokens.border),
+        const SizedBox(height: AsodyaSpacing.md),
+
+        // Attachments section.
+        Builder(
+          builder: (BuildContext context) {
+            final List<Attachment> attachments =
+                widget.tasksController.attachmentsFor(widget.task.id);
+            final bool uploading =
+                widget.tasksController.isUploadingAttachment;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AsodyaSpacing.sm,
+                  runSpacing: AsodyaSpacing.xs,
+                  children: <Widget>[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          'Attachments',
+                          style: textTheme.titleSmall?.copyWith(
+                            color: tokens.inkPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: AsodyaSpacing.xs),
+                        AsodyaBadge(
+                          label: '${attachments.length}',
+                          tone: AsodyaBadgeTone.neutral,
+                        ),
+                      ],
+                    ),
+                    AsodyaButton(
+                      key: TaskDetailInspector.attachFileButtonKey,
+                      label: uploading ? 'Uploading...' : 'Attach File',
+                      size: AsodyaButtonSize.small,
+                      variant: AsodyaButtonVariant.secondary,
+                      leading: const AsodyaIcon(AsodyaIcons.upload, size: 14),
+                      onPressed: uploading ? null : _pickAndUploadAttachment,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AsodyaSpacing.sm),
+                if (attachments.isEmpty)
+                  Text(
+                    'No files attached yet.',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: tokens.inkMuted,
+                    ),
+                  )
+                else
+                  Column(
+                    children: <Widget>[
+                      for (final Attachment att in attachments)
+                        Container(
+                          key: ValueKey<String>(
+                            'task_inspector_attachment_${att.id}',
+                          ),
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AsodyaSpacing.sm,
+                            vertical: AsodyaSpacing.xs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.surfaceL2,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: tokens.border),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              AsodyaIcon(
+                                AsodyaIcons.document,
+                                size: 16,
+                                color: tokens.inkMuted,
+                              ),
+                              const SizedBox(width: AsodyaSpacing.sm),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      att.filename,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: textTheme.bodySmall?.copyWith(
+                                        color: tokens.inkPrimary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${_formatBytes(att.sizeBytes)} · ${att.contentType}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: textTheme.labelSmall?.copyWith(
+                                        color: tokens.inkMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                key: ValueKey<String>(
+                                  'task_inspector_download_attachment_${att.id}',
+                                ),
+                                tooltip: 'Open or download',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                onPressed: widget.onOpenUri == null
+                                    ? null
+                                    : () => widget.onOpenUri!(
+                                          widget.settings
+                                              .attachmentDownloadUri(att.id),
+                                        ),
+                                icon: AsodyaIcon(
+                                  AsodyaIcons.download,
+                                  size: 14,
+                                  color: tokens.inkPrimary,
+                                ),
+                              ),
+                              IconButton(
+                                key: ValueKey<String>(
+                                  'task_inspector_delete_attachment_${att.id}',
+                                ),
+                                tooltip: 'Remove attachment',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                onPressed: () => _confirmDeleteAttachment(att),
+                                icon: AsodyaIcon(
+                                  AsodyaIcons.delete,
+                                  size: 14,
+                                  color: tokens.semantic.danger.restInk,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            );
+          },
+        ),
 
         const SizedBox(height: AsodyaSpacing.lg),
         Divider(height: 1, color: tokens.border),

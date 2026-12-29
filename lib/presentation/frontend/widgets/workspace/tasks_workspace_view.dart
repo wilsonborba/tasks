@@ -609,6 +609,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                         updateSelectedTask: true,
                       );
                     },
+                    onOpenUri: widget.onOpenUri,
                     onClose: () {
                       widget.tasksController.clearSelectedTask();
                       widget.preferences.saveWorkspaceState(
@@ -953,6 +954,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                           setState(() => _inspectorExpanded = true),
                       onInspectTask: (TaskSummary t) =>
                           _inspectTask(t, isDesktop),
+                      onOpenUri: widget.onOpenUri,
                       onClose: () {
                         setState(() => _inspectorExpanded = false);
                         widget.tasksController.clearSelectedTask();
@@ -981,6 +983,7 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
                           setState(() => _inspectorExpanded = false),
                       onInspectTask: (TaskSummary t) =>
                           _inspectTask(t, isDesktop),
+                      onOpenUri: widget.onOpenUri,
                       onClose: () {
                         setState(() => _inspectorExpanded = false);
                         widget.tasksController.clearSelectedTask();
