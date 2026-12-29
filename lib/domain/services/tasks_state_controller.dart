@@ -320,12 +320,27 @@ class WorkspacesController extends ChangeNotifier {
   List<TaskList> listsFor(String workspaceId) =>
       _listsByWorkspace[workspaceId] ??
       (_activeWorkspaceId == workspaceId ? _lists : const <TaskList>[]);
-  List<Project> get allProjects => _projectsByWorkspace.values
-      .expand((List<Project> items) => items)
-      .toList(growable: false);
-  List<TaskList> get allLists => _listsByWorkspace.values
-      .expand((List<TaskList> items) => items)
-      .toList(growable: false);
+  List<Project> get allProjects {
+    if (_projectsByWorkspace.isEmpty) return _projects;
+    final Map<String, Project> unique = <String, Project>{};
+    for (final List<Project> items in _projectsByWorkspace.values) {
+      for (final Project item in items) {
+        unique[item.id] = item;
+      }
+    }
+    return List<Project>.unmodifiable(unique.values);
+  }
+
+  List<TaskList> get allLists {
+    if (_listsByWorkspace.isEmpty) return _lists;
+    final Map<String, TaskList> unique = <String, TaskList>{};
+    for (final List<TaskList> items in _listsByWorkspace.values) {
+      for (final TaskList item in items) {
+        unique[item.id] = item;
+      }
+    }
+    return List<TaskList>.unmodifiable(unique.values);
+  }
   List<WorkflowFlag> get workflowFlags => _workflowFlags;
   List<Tag> get tags => _tags;
   bool get isLoading => _loading;
@@ -349,6 +364,13 @@ class WorkspacesController extends ChangeNotifier {
                 ? _activeWorkspaceId!
                 : _workspaces.first.id);
         await selectWorkspace(targetId);
+        // Preload projects and lists for sibling workspaces so All Workspaces
+        // filtering and cross-workspace pickers have complete catalog metadata.
+        for (final Workspace ws in _workspaces) {
+          if (ws.id != targetId) {
+            await ensureWorkspaceLoaded(ws.id);
+          }
+        }
       }
     } on ApiException catch (error) {
       _errorMessage = error.text;
@@ -453,14 +475,23 @@ class WorkspacesController extends ChangeNotifier {
     }
   }
 
-  Future<Project> createProject(CreateProjectRequest request) async {
-    final String? wsId = _activeWorkspaceId;
+  Future<Project> createProject(
+    CreateProjectRequest request, {
+    String? workspaceId,
+  }) async {
+    final String? wsId = workspaceId ?? _activeWorkspaceId;
     if (wsId == null) {
       throw StateError('No active workspace selected.');
     }
     final Project created = await _repository.createProject(wsId, request);
-    _projects = List<Project>.unmodifiable(<Project>[..._projects, created]);
-    _projectsByWorkspace[wsId] = _projects;
+    final List<Project> next = List<Project>.unmodifiable(<Project>[
+      ...(_projectsByWorkspace[wsId] ?? _projects),
+      created,
+    ]);
+    _projectsByWorkspace[wsId] = next;
+    if (_activeWorkspaceId == wsId) {
+      _projects = next;
+    }
     notifyListeners();
     return created;
   }
@@ -511,14 +542,23 @@ class WorkspacesController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<TaskList> createList(CreateListRequest request) async {
-    final String? wsId = _activeWorkspaceId;
+  Future<TaskList> createList(
+    CreateListRequest request, {
+    String? workspaceId,
+  }) async {
+    final String? wsId = workspaceId ?? _activeWorkspaceId;
     if (wsId == null) {
       throw StateError('No active workspace selected.');
     }
     final TaskList created = await _repository.createList(wsId, request);
-    _lists = List<TaskList>.unmodifiable(<TaskList>[..._lists, created]);
-    _listsByWorkspace[wsId] = _lists;
+    final List<TaskList> next = List<TaskList>.unmodifiable(<TaskList>[
+      ...(_listsByWorkspace[wsId] ?? _lists),
+      created,
+    ]);
+    _listsByWorkspace[wsId] = next;
+    if (_activeWorkspaceId == wsId) {
+      _lists = next;
+    }
     notifyListeners();
     return created;
   }
@@ -600,7 +640,7 @@ class TasksController extends ChangeNotifier {
   String? _errorMessage;
 
   List<TaskSummary> get tasks => _tasks;
-  List<TaskSummary> get allLoadedTasks {
+  Map<String, TaskSummary> get allTasksById {
     final Map<String, TaskSummary> byId = <String, TaskSummary>{
       for (final TaskSummary t in _tasks) t.id: t,
     };
@@ -609,8 +649,31 @@ class TasksController extends ChangeNotifier {
         byId[sub.id] = sub;
       }
     }
-    return List<TaskSummary>.unmodifiable(byId.values);
+    return byId;
   }
+
+  List<TaskSummary> get allLoadedTasks =>
+      List<TaskSummary>.unmodifiable(allTasksById.values);
+
+  /// Returns all cached descendants (children, grandchildren, ...) under [taskId].
+  List<TaskSummary> descendantsOf(String taskId) {
+    final List<TaskSummary> out = <TaskSummary>[];
+    final Set<String> seen = <String>{taskId};
+    void visit(String parentId) {
+      for (final TaskSummary child in subtasksFor(parentId)) {
+        if (seen.add(child.id)) {
+          out.add(child);
+          visit(child.id);
+        }
+      }
+    }
+
+    visit(taskId);
+    return List<TaskSummary>.unmodifiable(out);
+  }
+
+  /// Total cached subtask + nested descendant count under [taskId].
+  int descendantCountFor(String taskId) => descendantsOf(taskId).length;
   List<TaskSummary> get suggestions => _suggestions;
   TaskDetail? get selectedTask => _selectedTask;
   TaskScheduleState? get selectedSchedule => _selectedSchedule;
@@ -640,6 +703,8 @@ class TasksController extends ChangeNotifier {
   }
 
   /// Loads tasks for a smart view (My Day, Important, Planned, Inbox, etc.).
+  /// When [view] is [SmartView.all], drains all cursor pages by default so
+  /// structured filters, Board & Lists, and subtask counts stay 100% accurate.
   Future<void> loadSmartView(
     SmartView view, {
     String? workspaceId,
@@ -647,6 +712,7 @@ class TasksController extends ChangeNotifier {
     String? projectId,
     DateTime? referenceDate,
     bool includeSuggestions = false,
+    bool? drainAllPages,
   }) async {
     _activeSmartView = view;
     _activeHorizon = null;
@@ -654,14 +720,18 @@ class TasksController extends ChangeNotifier {
     final String? dateParam = referenceDate == null
         ? null
         : RecurrenceEngine.horizonKeyFor(TaskHorizon.day, referenceDate);
+    final bool shouldDrain =
+        drainAllPages ?? (view == SmartView.all || view == SmartView.completed);
     await _fetchTasks(
       workspaceId: workspaceId,
+      drainAllPages: shouldDrain,
       query: TaskListQuery(
         view: view,
         date: dateParam,
         includeSuggestions: includeSuggestions,
         listId: listId,
         projectId: projectId,
+        limit: shouldDrain ? 200 : null,
       ),
     );
   }
@@ -755,22 +825,104 @@ class TasksController extends ChangeNotifier {
     String taskId,
     UpdateTaskRequest request,
   ) async {
-    final String? prevWorkspaceId = _selectedTask?.id == taskId
-        ? _selectedTask!.summary.workspaceId
-        : null;
+    final TaskSummary? prev = allTasksById[taskId] ??
+        (_selectedTask?.id == taskId ? _selectedTask!.summary : null);
     final TaskDetail updated = await _repository.updateTask(taskId, request);
     _replaceTaskSummary(updated.summary);
+
+    // Mirror backend recursive cascade on cached descendants immediately so
+    // Board, All Tasks, and Inspector views stay consistent with PostgreSQL.
+    final bool containerChanged = prev != null &&
+        (prev.workspaceId != updated.summary.workspaceId ||
+            prev.projectId != updated.summary.projectId ||
+            prev.listId != updated.summary.listId);
+    if (containerChanged) {
+      _cascadeContainerToDescendants(
+        taskId,
+        workspaceId: updated.summary.workspaceId,
+        projectId: updated.summary.projectId,
+        listId: updated.summary.listId,
+      );
+    }
     if (_selectedTask?.id == taskId) {
       _selectedTask = updated;
     }
     notifyListeners();
-    if (prevWorkspaceId != null &&
-        prevWorkspaceId != updated.summary.workspaceId) {
+    if (prev != null && prev.workspaceId != updated.summary.workspaceId) {
       try {
         await loadSubtasks(taskId, workspaceId: updated.summary.workspaceId);
       } catch (_) {}
     }
     return updated;
+  }
+
+  /// Mirrors `PATCH /lists/{id}` project linkage changes onto cached tasks.
+  void syncListProjectId(
+    String workspaceId,
+    String listId,
+    String? nextProjectId,
+  ) {
+    bool changed = false;
+    TaskSummary rewrite(TaskSummary t) {
+      if (t.workspaceId == workspaceId &&
+          t.listId == listId &&
+          t.projectId != nextProjectId) {
+        changed = true;
+        return t.copyWithContainer(
+          projectId: nextProjectId,
+          clearProjectId: nextProjectId == null,
+        );
+      }
+      return t;
+    }
+
+    _tasks = List<TaskSummary>.unmodifiable(_tasks.map(rewrite));
+    for (final String parentId in _subtasksByParent.keys.toList()) {
+      _subtasksByParent[parentId] = List<TaskSummary>.unmodifiable(
+        _subtasksByParent[parentId]!.map(rewrite),
+      );
+    }
+    if (_selectedTask != null) {
+      final TaskSummary nextSel = rewrite(_selectedTask!.summary);
+      if (nextSel != _selectedTask!.summary) {
+        _selectedTask = _selectedTask!.copyWithSummary(nextSel);
+      }
+    }
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  void _cascadeContainerToDescendants(
+    String parentId, {
+    required String workspaceId,
+    required String? projectId,
+    required String? listId,
+  }) {
+    final Set<String> visited = <String>{parentId};
+    void walk(String pid) {
+      final List<TaskSummary>? children = _subtasksByParent[pid];
+      if (children == null || children.isEmpty) {
+        return;
+      }
+      final List<TaskSummary> updatedChildren = children.map((TaskSummary c) {
+        return c.copyWithContainer(
+          workspaceId: workspaceId,
+          projectId: projectId,
+          clearProjectId: projectId == null,
+          listId: listId,
+          clearListId: listId == null,
+        );
+      }).toList(growable: false);
+      _subtasksByParent[pid] = List<TaskSummary>.unmodifiable(updatedChildren);
+      for (final TaskSummary c in updatedChildren) {
+        if (visited.add(c.id)) {
+          walk(c.id);
+        }
+      }
+    }
+
+    walk(parentId);
   }
 
   Future<TaskDetail> promoteTask(
@@ -1000,14 +1152,59 @@ class TasksController extends ChangeNotifier {
     required TaskListQuery query,
     String? workspaceId,
     bool append = false,
+    bool drainAllPages = false,
   }) async {
     _loading = true;
     _errorMessage = null;
     notifyListeners();
     try {
-      final TaskPage page = workspaceId != null
-          ? await _repository.listWorkspaceTasks(workspaceId, query)
-          : await _repository.listUnifiedTasks(query);
+      final List<TaskSummary> collectedItems = <TaskSummary>[];
+      List<TaskSummary> suggestions = const <TaskSummary>[];
+      String? nextCursor = query.cursor;
+      bool hasMore = false;
+      final Set<String> seenCursors = <String>{};
+      int pagesFetched = 0;
+
+      while (true) {
+        final TaskListQuery pageQuery = pagesFetched == 0
+            ? query
+            : TaskListQuery(
+                view: query.view,
+                date: query.date,
+                includeSuggestions: false,
+                projectId: query.projectId,
+                listId: query.listId,
+                parentTaskId: query.parentTaskId,
+                taskKind: query.taskKind,
+                status: query.status,
+                workflowFlagId: query.workflowFlagId,
+                tagId: query.tagId,
+                horizon: query.horizon,
+                horizonKey: query.horizonKey,
+                cursor: nextCursor,
+                limit: query.limit ?? 200,
+              );
+        final TaskPage page = workspaceId != null
+            ? await _repository.listWorkspaceTasks(workspaceId, pageQuery)
+            : await _repository.listUnifiedTasks(pageQuery);
+        if (pagesFetched == 0 && page.suggestions != null) {
+          suggestions = page.suggestions!;
+        }
+        collectedItems.addAll(page.items);
+        nextCursor = page.nextCursor;
+        hasMore = page.hasMore;
+        pagesFetched += 1;
+
+        if (!drainAllPages ||
+            !hasMore ||
+            nextCursor == null ||
+            nextCursor.isEmpty ||
+            !seenCursors.add(nextCursor) ||
+            pagesFetched >= 20) {
+          break;
+        }
+      }
+
       final List<TaskSummary> topLevel = append
           ? List<TaskSummary>.from(_tasks)
           : <TaskSummary>[];
@@ -1016,7 +1213,7 @@ class TasksController extends ChangeNotifier {
       if (!append) {
         _subtasksByParent.clear();
       }
-      for (final TaskSummary item in page.items) {
+      for (final TaskSummary item in collectedItems) {
         final String? pid =
             (item.parentTaskId != null && item.parentTaskId!.isNotEmpty)
                 ? item.parentTaskId
@@ -1040,11 +1237,9 @@ class TasksController extends ChangeNotifier {
         }
       }
       _tasks = List<TaskSummary>.unmodifiable(topLevel);
-      _suggestions = List<TaskSummary>.unmodifiable(
-        page.suggestions ?? const <TaskSummary>[],
-      );
-      _nextCursor = page.nextCursor;
-      _hasMore = page.hasMore;
+      _suggestions = List<TaskSummary>.unmodifiable(suggestions);
+      _nextCursor = nextCursor;
+      _hasMore = hasMore;
     } on ApiException catch (error) {
       _errorMessage = error.text;
     } finally {
@@ -1276,12 +1471,41 @@ class PlanningController extends ChangeNotifier {
   }
 
   /// Resolves the effective Life Role for [task] (direct task binding first,
-  /// then list, project, or workspace binding).
+  /// then ancestor parent task bindings when [taskById] is provided, then list,
+  /// project, or workspace binding).
   ({UserRole role, RoleTargetType source})? effectiveRoleForTask(
-    TaskSummary task,
-  ) {
+    TaskSummary task, {
+    Map<String, TaskSummary>? taskById,
+  }) {
+    final UserRoleBinding? direct =
+        directRoleBinding(RoleTargetType.task, task.id);
+    if (direct != null) {
+      final UserRole? r = roleById(direct.userRoleId);
+      if (r != null) {
+        return (role: r, source: RoleTargetType.task);
+      }
+    }
+
+    if (taskById != null) {
+      String? cursor = task.parentTaskId;
+      final Set<String> seen = <String>{task.id};
+      int hops = 0;
+      while (cursor != null && cursor.isNotEmpty && hops < 8) {
+        if (!seen.add(cursor)) break;
+        final UserRoleBinding? parentBinding =
+            directRoleBinding(RoleTargetType.task, cursor);
+        if (parentBinding != null) {
+          final UserRole? r = roleById(parentBinding.userRoleId);
+          if (r != null) {
+            return (role: r, source: RoleTargetType.task);
+          }
+        }
+        cursor = taskById[cursor]?.parentTaskId;
+        hops += 1;
+      }
+    }
+
     final List<(RoleTargetType, String?)> chain = <(RoleTargetType, String?)>[
-      (RoleTargetType.task, task.id),
       (RoleTargetType.list, task.listId),
       (RoleTargetType.project, task.projectId),
       (RoleTargetType.workspace, task.workspaceId),
@@ -1297,6 +1521,28 @@ class PlanningController extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  /// Resolves all distinct strategic Goals linked directly to [task] or
+  /// inherited from its list or project.
+  List<GoalSummary> effectiveGoalsForTask(TaskSummary task) {
+    final Map<String, GoalSummary> matched = <String, GoalSummary>{};
+    for (final GoalSummary g in goalsLinkedTo(GoalTargetType.task, task.id)) {
+      matched[g.id] = g;
+    }
+    if (task.listId != null && task.listId!.isNotEmpty) {
+      for (final GoalSummary g
+          in goalsLinkedTo(GoalTargetType.list, task.listId!)) {
+        matched[g.id] = g;
+      }
+    }
+    if (task.projectId != null && task.projectId!.isNotEmpty) {
+      for (final GoalSummary g
+          in goalsLinkedTo(GoalTargetType.project, task.projectId!)) {
+        matched[g.id] = g;
+      }
+    }
+    return List<GoalSummary>.unmodifiable(matched.values);
   }
 
   List<UserRole> get roles => _roles;
