@@ -1161,6 +1161,9 @@ class _TasksWorkspaceViewState extends State<TasksWorkspaceView> {
         return AiDraftsView(
           workspaceId: workspaceId,
           draftsController: widget.draftsController,
+          workspacesController: widget.workspacesController,
+          planningController: widget.planningController,
+          tasksController: widget.tasksController,
           searchQuery: _searchQuery,
           initialDraftId: widget.initialDraftId,
           onDraftApplied: () => _loadSectionTasks(
