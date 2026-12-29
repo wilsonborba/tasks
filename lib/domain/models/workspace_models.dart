@@ -472,12 +472,14 @@ class CreateListRequest {
 class UpdateListRequest {
   const UpdateListRequest({
     this.name,
+    this.projectId = const PatchValue<String>.absent(),
     this.listGroupId = const PatchValue<String>.absent(),
     this.visibility,
     this.position,
   });
 
   final String? name;
+  final PatchValue<String> projectId;
   final PatchValue<String> listGroupId;
   final String? visibility;
   final int? position;
@@ -488,6 +490,7 @@ class UpdateListRequest {
       if (visibility != null) 'visibility': visibility,
       if (position != null) 'position': position,
     };
+    projectId.applyTo(map, 'project_id');
     listGroupId.applyTo(map, 'list_group_id');
     return map;
   }
