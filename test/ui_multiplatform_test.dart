@@ -20,6 +20,7 @@ import 'package:tasks/domain/models/task_models.dart';
 import 'package:tasks/domain/models/workspace_models.dart';
 import 'package:tasks/domain/repositories/tasks_repository.dart';
 import 'package:tasks/presentation/frontend/components/parent_task_picker_sheet.dart';
+import 'package:tasks/presentation/frontend/components/task_structured_filter_bar.dart';
 import 'package:tasks/presentation/frontend/widgets/onboarding/tasks_native_onboarding_view.dart';
 import 'package:tasks/presentation/frontend/widgets/public/tasks_downloads_view.dart';
 import 'package:tasks/presentation/frontend/widgets/public/tasks_home_view.dart';
@@ -49,18 +50,22 @@ final AppVersionInfo _testVersion = AppVersionInfo(
 
 TaskSummary _task(
   String id, {
+  String workspaceId = 'ws-personal',
   String title = 'Ship Tasks v3',
   String? parentTaskId,
   TaskStatus status = TaskStatus.todo,
   TaskKind kind = TaskKind.todo,
   String? projectId,
   String? listId,
+  String? dueDate,
+  int priority = 2,
+  bool isImportant = false,
   String visibility = 'private',
   int revision = 1,
 }) {
   return TaskSummary(
     id: id,
-    workspaceId: 'ws-personal',
+    workspaceId: workspaceId,
     projectId: projectId,
     listId: listId,
     parentTaskId: parentTaskId,
@@ -70,8 +75,9 @@ TaskSummary _task(
     actor: const Actor(actorType: ActorType.human, actorId: 'user-uuid-42'),
     taskKind: kind,
     status: status,
-    priority: 2,
-    isImportant: false,
+    priority: priority,
+    isImportant: isImportant,
+    dueDate: dueDate,
     position: 0,
     visibility: visibility,
     revision: revision,
@@ -490,22 +496,42 @@ class _StubTasksRepo implements TasksRepository {
   };
 
   TaskListQuery? lastQuery;
+  int? simulatePageSize;
+  int listCallCount = 0;
   ScheduleSpec? savedSchedule;
   UpdateTaskVisibilityRequest? lastVisibilityUpdate;
   String? lastUpdatedTaskId;
   UpdateTaskRequest? lastUpdateRequest;
   bool failPublicTask = false;
 
+  TaskPage _slicePage(List<TaskSummary> source, TaskListQuery? query) {
+    final int? pageSize = simulatePageSize;
+    if (pageSize == null || pageSize <= 0) {
+      return TaskPage(items: List<TaskSummary>.from(source), hasMore: false);
+    }
+    final int offset = int.tryParse(query?.cursor ?? '') ?? 0;
+    final int end = (offset + pageSize).clamp(0, source.length);
+    final bool hasMore = end < source.length;
+    return TaskPage(
+      items: offset >= source.length
+          ? const <TaskSummary>[]
+          : source.sublist(offset, end),
+      nextCursor: hasMore ? '$end' : null,
+      hasMore: hasMore,
+    );
+  }
+
   @override
   Future<TaskPage> listUnifiedTasks([TaskListQuery? query]) async {
     lastQuery = query;
+    listCallCount += 1;
     if (query?.parentTaskId != null) {
       return TaskPage(
         items: subtasks[query!.parentTaskId!] ?? const <TaskSummary>[],
         hasMore: false,
       );
     }
-    return TaskPage(items: List<TaskSummary>.from(tasks), hasMore: false);
+    return _slicePage(tasks, query);
   }
 
   @override
@@ -514,18 +540,17 @@ class _StubTasksRepo implements TasksRepository {
     TaskListQuery? query,
   ]) async {
     lastQuery = query;
+    listCallCount += 1;
     if (query?.parentTaskId != null) {
       return TaskPage(
         items: subtasks[query!.parentTaskId!] ?? const <TaskSummary>[],
         hasMore: false,
       );
     }
-    return TaskPage(
-      items: tasks
-          .where((TaskSummary t) => t.workspaceId == workspaceId)
-          .toList(growable: false),
-      hasMore: false,
-    );
+    final List<TaskSummary> filtered = tasks
+        .where((TaskSummary t) => t.workspaceId == workspaceId)
+        .toList(growable: false);
+    return _slicePage(filtered, query);
   }
 
   int _nextCreatedId = 100;
@@ -607,10 +632,14 @@ class _StubTasksRepo implements TasksRepository {
     final String? nextProject = !request.projectId.isPresent
         ? existing.projectId
         : request.projectId.value;
+    final String? nextList = !request.listId.isPresent
+        ? existing.listId
+        : request.listId.value;
     final TaskSummary updated = TaskSummary(
       id: taskId,
       workspaceId: nextWs,
       projectId: nextProject,
+      listId: nextList,
       parentTaskId: nextParent,
       title: request.title ?? existing.title,
       ownerAppId: existing.ownerAppId,
@@ -970,9 +999,10 @@ class _StubPlanningRepo implements PlanningRepository {
     roles.removeWhere((UserRole r) => r.id == roleId);
   }
 
+  final List<UserRoleBinding> roleBindings = <UserRoleBinding>[];
+
   @override
-  Future<List<UserRoleBinding>> listRoleBindings() async =>
-      const <UserRoleBinding>[];
+  Future<List<UserRoleBinding>> listRoleBindings() async => roleBindings;
 
   @override
   Future<UserRoleBinding> setRoleBinding({
@@ -1579,8 +1609,18 @@ void main() {
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
 
-      // Switch to Kanban Board and verify all 5 core status columns.
+      // Switch to Kanban Board and verify horizontally bounded status columns + paging.
       await tester.tap(find.byKey(AsodyaWorkspaceShell.navItemKey('board')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TasksKanbanView.columnKey(TaskStatus.idea)), findsOneWidget);
+      expect(find.byKey(TasksKanbanView.columnKey(TaskStatus.todo)), findsOneWidget);
+      // Completed and Cancelled are paged cleanly off initial horizontal column limit.
+      expect(find.byKey(TasksKanbanView.columnKey(TaskStatus.completed)), findsNothing);
+      await tester.tap(find.byKey(TasksKanbanView.statusJumpChipKey(TaskStatus.completed)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TasksKanbanView.columnKey(TaskStatus.completed)), findsOneWidget);
+      // Toggle All 5 columns on demand.
+      await tester.tap(find.byKey(TasksKanbanView.columnWindowModeToggleKey));
       await tester.pumpAndSettle();
       for (final TaskStatus status in TaskStatus.values) {
         expect(find.byKey(TasksKanbanView.columnKey(status)), findsOneWidget);
@@ -3909,6 +3949,335 @@ void main() {
         await tester.tap(find.text('Pay electric bill'));
         await tester.pumpAndSettle();
         expect(outcome?.selection?.taskId, 't-p-28');
+      },
+    );
+
+    testWidgets(
+      'TASKS.SYNC.PAGINATION.01 drains all cursor pages, cascades container edits to subtasks, and syncs list project moves',
+      (WidgetTester tester) async {
+        final _StubWorkspacesRepo wsRepo = _StubWorkspacesRepo();
+        final _StubTasksRepo tasksRepo = _StubTasksRepo()
+          ..simulatePageSize = 20;
+        tasksRepo.tasks
+          ..clear()
+          ..addAll(<TaskSummary>[
+            _task(
+              't-root',
+              title: 'Guide - Shenzhen master',
+              projectId: 'proj-1',
+              listId: 'list-1',
+            ),
+            for (int i = 1; i <= 55; i++)
+              _task(
+                't-sub-$i',
+                title: 'Shenzhen step $i',
+                parentTaskId: 't-root',
+                projectId: 'proj-1',
+                listId: 'list-1',
+                status: i <= 40 ? TaskStatus.completed : TaskStatus.todo,
+              ),
+          ]);
+        final TasksAppContainer container = _buildContainer(
+          workspacesRepo: wsRepo,
+          tasksRepo: tasksRepo,
+        );
+        addTearDown(container.dispose);
+
+        await container.workspacesController.loadWorkspaces();
+        await container.tasksController.loadSmartView(SmartView.all);
+
+        // Drained 3 cursor pages (20 + 20 + 16 = 56 rows) without truncating at page 1.
+        expect(tasksRepo.listCallCount, 3);
+        expect(container.tasksController.allLoadedTasks, hasLength(56));
+        expect(container.tasksController.descendantCountFor('t-root'), 55);
+
+        // Recursive container cascade on updateTask updates cached subtasks immediately.
+        await container.tasksController.updateTask(
+          't-root',
+          const UpdateTaskRequest(
+            projectId: PatchValue<String>.value('proj-new'),
+          ),
+        );
+        expect(
+          container.tasksController
+              .subtasksFor('t-root')
+              .every((TaskSummary s) => s.projectId == 'proj-new'),
+          isTrue,
+        );
+
+        // syncListProjectId mirrors PATCH /lists/{id} project moves onto cached tasks.
+        container.tasksController
+            .syncListProjectId('ws-personal', 'list-1', 'proj-master');
+        expect(
+          container.tasksController.allLoadedTasks
+              .every((TaskSummary t) => t.projectId == 'proj-master'),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'TASKS.FILTERS.STATIC.01 filters All Tasks by Status, Date, Role, Goal, Workspace, Project, List, Priority, and Include Subtasks',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(1440, 960));
+        final _StubWorkspacesRepo wsRepo = _StubWorkspacesRepo();
+        wsRepo.projects.add(
+          const Project(
+            id: 'proj-master',
+            workspaceId: 'ws-personal',
+            name: 'Master Eletronics',
+            keyPrefix: 'MST',
+            visibility: 'private',
+            position: 1,
+            createdAt: '2026-12-27T00:00:00Z',
+            updatedAt: '2026-12-27T00:00:00Z',
+          ),
+        );
+        wsRepo.lists.add(
+          const TaskList(
+            id: 'list-shenzhen',
+            workspaceId: 'ws-personal',
+            projectId: 'proj-master',
+            name: 'Mestrado Shenzhen',
+            visibility: 'private',
+            position: 1,
+            createdAt: '2026-12-27T00:00:00Z',
+            updatedAt: '2026-12-27T00:00:00Z',
+          ),
+        );
+        final _StubPlanningRepo planningRepo = _StubPlanningRepo();
+        planningRepo.roles.add(
+          const UserRole(
+            id: 'role-academic',
+            userUuidId: 'user-uuid-42',
+            name: 'Academic',
+            createdAt: '2026-12-27T00:00:00Z',
+          ),
+        );
+        planningRepo.roleBindings.add(
+          const UserRoleBinding(
+            userUuidId: 'user-uuid-42',
+            userRoleId: 'role-academic',
+            targetType: RoleTargetType.project,
+            targetId: 'proj-master',
+            createdAt: '2026-12-27T00:00:00Z',
+          ),
+        );
+        final _StubTasksRepo tasksRepo = _StubTasksRepo();
+        tasksRepo.tasks
+          ..clear()
+          ..addAll(<TaskSummary>[
+            _task(
+              't-guide',
+              title: 'Guide - Shenzhen master',
+              workspaceId: 'ws-personal',
+              projectId: 'proj-master',
+              listId: 'list-shenzhen',
+              status: TaskStatus.todo,
+              dueDate: '2020-01-01',
+              priority: 1,
+              isImportant: true,
+            ),
+            _task(
+              't-sub-done',
+              title: 'Submit diploma notarization',
+              workspaceId: 'ws-personal',
+              projectId: 'proj-master',
+              listId: 'list-shenzhen',
+              parentTaskId: 't-guide',
+              status: TaskStatus.completed,
+            ),
+            _task(
+              't-ann',
+              title: 'Annotations note follow-up',
+              workspaceId: 'ws-annotations',
+              status: TaskStatus.todo,
+              priority: 3,
+            ),
+          ]);
+        final TasksAppContainer container = _buildContainer(
+          authRepo: _StubAuthRepo(
+            session: const AuthSessionUser(
+              userUuidId: 'user-uuid-42',
+              email: 'wilson@asodya.com',
+              firstName: 'Wilson',
+            ),
+          ),
+          workspacesRepo: wsRepo,
+          planningRepo: planningRepo,
+          tasksRepo: tasksRepo,
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          TasksApp(
+            key: const ValueKey<String>('tasks_static_filters_test'),
+            container: container,
+            initialVersionInfo: _testVersion,
+            isWebOverride: true,
+            initialRoute: '/workspace',
+            avatarImageProviderOverride: MemoryImage(_transparentPng),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(TaskStructuredFilterBar.barKey), findsOneWidget);
+        expect(find.byKey(TaskStructuredFilterBar.workspaceFacetKey), findsOneWidget);
+        expect(find.text('Guide - Shenzhen master'), findsOneWidget);
+        expect(find.text('Annotations note follow-up'), findsOneWidget);
+
+        // Filter by Status: Completed -> surfaces completed subtask even though parent is To Do!
+        await tester.tap(find.byKey(TaskStructuredFilterBar.statusFacetKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Completed Only'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Apply'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Submit diploma notarization'), findsOneWidget);
+        expect(find.text('Guide - Shenzhen master'), findsNothing);
+        expect(find.text('Annotations note follow-up'), findsNothing);
+
+        // Clear filters, then filter by inherited Life Role: Academic.
+        await tester.tap(find.byKey(TaskStructuredFilterBar.clearAllButtonKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(TaskStructuredFilterBar.roleFacetKey));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Academic'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Guide - Shenzhen master'), findsOneWidget);
+        expect(find.text('Annotations note follow-up'), findsNothing);
+
+        // Toggle Include subtasks ON -> surfaces both parent and subtask flat!
+        await tester.ensureVisible(
+          find.byKey(TaskStructuredFilterBar.includeSubtasksToggleKey),
+        );
+        await tester.tap(
+          find.byKey(TaskStructuredFilterBar.includeSubtasksToggleKey),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Guide - Shenzhen master'), findsOneWidget);
+        expect(find.text('Submit diploma notarization'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TASKS.KANBAN.PAGING.01 enforces horizontal column limit, per-status card pagination, and shows completed subtasks',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(1280, 900));
+        final _StubWorkspacesRepo wsRepo = _StubWorkspacesRepo();
+        wsRepo.projects.add(
+          const Project(
+            id: 'proj-master',
+            workspaceId: 'ws-personal',
+            name: 'Master Eletronics',
+            keyPrefix: 'MST',
+            visibility: 'private',
+            position: 1,
+            createdAt: '2026-12-27T00:00:00Z',
+            updatedAt: '2026-12-27T00:00:00Z',
+          ),
+        );
+        wsRepo.lists.add(
+          const TaskList(
+            id: 'list-shenzhen',
+            workspaceId: 'ws-personal',
+            projectId: 'proj-master',
+            name: 'Mestrado Shenzhen',
+            visibility: 'private',
+            position: 1,
+            createdAt: '2026-12-27T00:00:00Z',
+            updatedAt: '2026-12-27T00:00:00Z',
+          ),
+        );
+        final _StubTasksRepo tasksRepo = _StubTasksRepo();
+        tasksRepo.tasks
+          ..clear()
+          ..addAll(<TaskSummary>[
+            _task(
+              't-guide',
+              title: 'Guide - Shenzhen master',
+              projectId: 'proj-master',
+              listId: 'list-shenzhen',
+              status: TaskStatus.todo,
+            ),
+            for (int i = 1; i <= 12; i++)
+              _task(
+                't-done-$i',
+                title: 'Completed step $i',
+                parentTaskId: 't-guide',
+                projectId: 'proj-master',
+                listId: 'list-shenzhen',
+                status: TaskStatus.completed,
+              ),
+          ]);
+        final TasksAppContainer container = _buildContainer(
+          authRepo: _StubAuthRepo(
+            session: const AuthSessionUser(
+              userUuidId: 'user-uuid-42',
+              email: 'wilson@asodya.com',
+              firstName: 'Wilson',
+            ),
+          ),
+          workspacesRepo: wsRepo,
+          tasksRepo: tasksRepo,
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          TasksApp(
+            key: const ValueKey<String>('tasks_kanban_paging_test'),
+            container: container,
+            initialVersionInfo: _testVersion,
+            isWebOverride: true,
+            initialRoute: '/workspace',
+            avatarImageProviderOverride: MemoryImage(_transparentPng),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(AsodyaWorkspaceShell.navItemKey('board')));
+        await tester.pumpAndSettle();
+
+        // Select Mestrado Shenzhen list: count shows all 13 (1 parent + 12 completed subtasks).
+        await tester.tap(
+          find.byKey(TasksKanbanView.listTreeNodeKey('list-shenzhen')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Subtasks: Shown (13)'), findsOneWidget);
+
+        // Initial horizontal column limit shows Idea, To Do, In Progress (3 cols).
+        expect(find.byKey(TasksKanbanView.columnKey(TaskStatus.todo)), findsOneWidget);
+        expect(find.byKey(TasksKanbanView.columnKey(TaskStatus.completed)), findsNothing);
+
+        // Tap Completed status jump chip -> brings Completed column into view with per-status paging (8/page).
+        await tester.tap(
+          find.byKey(TasksKanbanView.statusJumpChipKey(TaskStatus.completed)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(TasksKanbanView.columnKey(TaskStatus.completed)), findsOneWidget);
+        expect(find.text('1-8 of 12'), findsOneWidget);
+        expect(find.text('Completed step 1'), findsOneWidget);
+        expect(find.text('Completed step 9'), findsNothing);
+
+        // Advance to Page 2 inside Completed status column -> shows remaining 4 completed subtasks.
+        await tester.tap(
+          find.byKey(TasksKanbanView.columnNextPageKey(TaskStatus.completed)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('9-12 of 12'), findsOneWidget);
+        expect(find.text('Completed step 9'), findsOneWidget);
+        expect(find.text('Completed step 12'), findsOneWidget);
+
+        // Toggling Subtasks OFF reduces visible scope to top-level only (1).
+        await tester.tap(find.byKey(TasksKanbanView.includeSubtasksChipKey));
+        await tester.pumpAndSettle();
+        expect(find.text('Subtasks: Hidden (1)'), findsOneWidget);
       },
     );
   });

@@ -11,12 +11,14 @@ import '../../../../domain/models/planning_models.dart';
 import '../../../../domain/models/task_models.dart';
 import '../../../../domain/models/workspace_models.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
+import '../../components/task_structured_filter_bar.dart';
 import '../../components/tasks_common_widgets.dart';
 import '../../handlers/tasks_ui_formatters.dart';
 
 /// Displays a clean two-tier hierarchy explorer (Standalone Lists + Projects
 /// with nested Child Lists), breadcrumb scope header with inline Role & Goal
-/// bindings, List View, and 5-column Kanban Board.
+/// bindings, structured static filters, paginated List View, and horizontally
+/// bounded + per-status paginated Kanban Board.
 class TasksKanbanView extends StatefulWidget {
   const TasksKanbanView({
     super.key,
@@ -24,6 +26,7 @@ class TasksKanbanView extends StatefulWidget {
     required this.workspacesController,
     required this.tasksController,
     required this.onInspectTask,
+    this.filterWorkspaceId,
     this.planningController,
     this.searchQuery = '',
   });
@@ -47,9 +50,28 @@ class TasksKanbanView extends StatefulWidget {
   static const Key explorerRailKey =
       ValueKey<String>('tasks_kanban_explorer_rail');
   static const Key breadcrumbKey = ValueKey<String>('tasks_kanban_breadcrumb');
+  static const Key columnPrevWindowKey =
+      ValueKey<String>('tasks_kanban_columns_prev');
+  static const Key columnNextWindowKey =
+      ValueKey<String>('tasks_kanban_columns_next');
+  static const Key columnWindowModeToggleKey =
+      ValueKey<String>('tasks_kanban_columns_mode_toggle');
+  static const Key includeSubtasksChipKey =
+      ValueKey<String>('tasks_kanban_include_subtasks');
+  static const Key toggleFiltersButtonKey =
+      ValueKey<String>('tasks_kanban_toggle_filters');
 
   static Key columnKey(TaskStatus status) =>
       ValueKey<String>('tasks_kanban_column_${status.value}');
+
+  static Key statusJumpChipKey(TaskStatus status) =>
+      ValueKey<String>('tasks_kanban_status_jump_${status.value}');
+
+  static Key columnPrevPageKey(TaskStatus status) =>
+      ValueKey<String>('tasks_kanban_col_prev_${status.value}');
+
+  static Key columnNextPageKey(TaskStatus status) =>
+      ValueKey<String>('tasks_kanban_col_next_${status.value}');
 
   static Key projectTreeNodeKey(String projectId) =>
       ValueKey<String>('tasks_kanban_project_node_$projectId');
@@ -61,6 +83,7 @@ class TasksKanbanView extends StatefulWidget {
       ValueKey<String>('tasks_kanban_list_node_$listId');
 
   final String workspaceId;
+  final String? filterWorkspaceId;
   final WorkspacesController workspacesController;
   final TasksController tasksController;
   final PlanningController? planningController;
@@ -72,35 +95,92 @@ class TasksKanbanView extends StatefulWidget {
 }
 
 class _TasksKanbanViewState extends State<TasksKanbanView> {
+  static const int _columnPageSize = 8;
+  static const int _listPageSize = 12;
+
   String? _selectedProjectId;
   String? _selectedListId;
   bool _boardMode = true;
   bool _explorerCollapsed = false;
+  bool _filtersExpanded = false;
+  bool _showAllColumns = false;
+  int _columnWindowStart = 0;
+  int _listPage = 0;
   TaskStatus _mobileActiveColumn = TaskStatus.todo;
+  TaskStaticFilter _staticFilter =
+      const TaskStaticFilter(includeSubtasks: true);
+  final Map<TaskStatus, int> _columnPageByStatus = <TaskStatus, int>{};
   final Set<String> _collapsedProjects = <String>{};
+
+  bool get _isAllWorkspaces =>
+      widget.filterWorkspaceId == null &&
+      widget.workspacesController.workspaces.length > 1;
+
+  List<Project> _scopedProjects() {
+    if (widget.filterWorkspaceId != null) {
+      return widget.workspacesController.projectsFor(widget.filterWorkspaceId!);
+    }
+    return widget.workspacesController.allProjects;
+  }
+
+  List<TaskList> _scopedLists() {
+    if (widget.filterWorkspaceId != null) {
+      return widget.workspacesController.listsFor(widget.filterWorkspaceId!);
+    }
+    return widget.workspacesController.allLists;
+  }
+
+  String _effectiveWriteWorkspaceId(
+    Project? selectedProject,
+    TaskList? selectedList,
+  ) {
+    if (selectedList != null) return selectedList.workspaceId;
+    if (selectedProject != null) return selectedProject.workspaceId;
+    return widget.filterWorkspaceId ?? widget.workspaceId;
+  }
 
   @override
   void didUpdateWidget(covariant TasksKanbanView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.workspaceId != widget.workspaceId) {
+    if (oldWidget.workspaceId != widget.workspaceId ||
+        oldWidget.filterWorkspaceId != widget.filterWorkspaceId) {
       _selectedProjectId = null;
       _selectedListId = null;
+      _columnWindowStart = 0;
+      _listPage = 0;
+      _columnPageByStatus.clear();
     }
   }
 
-  List<TaskSummary> _workspaceTopLevelTasks(List<TaskSummary> source) {
-    return source
+  void _resetPagination() {
+    _columnPageByStatus.clear();
+    _listPage = 0;
+  }
+
+  List<TaskSummary> _scopedTasksPool(TasksController ctrl) {
+    final List<TaskSummary> loaded = ctrl.allLoadedTasks;
+    final Iterable<TaskSummary> wsFiltered = widget.filterWorkspaceId == null
+        ? loaded
+        : loaded.where((TaskSummary t) => t.workspaceId == widget.filterWorkspaceId);
+    if (_staticFilter.includeSubtasks) {
+      return wsFiltered.toList(growable: false);
+    }
+    final List<TaskSummary> allInWs = wsFiltered.toList(growable: false);
+    final Set<String> inWsIds = allInWs.map((TaskSummary t) => t.id).toSet();
+    return allInWs
         .where(
           (TaskSummary t) =>
-              t.workspaceId == widget.workspaceId &&
-              (t.parentTaskId == null || t.parentTaskId!.isEmpty),
+              t.parentTaskId == null ||
+              t.parentTaskId!.isEmpty ||
+              !inWsIds.contains(t.parentTaskId),
         )
         .toList(growable: false);
   }
 
   List<TaskSummary> _filteredTasks(
-    List<TaskSummary> source,
+    List<TaskSummary> scopedPool,
     List<TaskList> allLists,
+    Map<String, TaskSummary> allById,
   ) {
     final String q = widget.searchQuery.trim().toLowerCase();
     final Set<String> selectedProjectListIds = _selectedProjectId == null
@@ -110,7 +190,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
             .map((TaskList l) => l.id)
             .toSet();
 
-    return _workspaceTopLevelTasks(source).where((TaskSummary t) {
+    return scopedPool.where((TaskSummary t) {
       if (_selectedListId != null) {
         if (t.listId != _selectedListId) {
           return false;
@@ -122,6 +202,13 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
         if (!inProjectDirect && !inProjectChildList) {
           return false;
         }
+      }
+      if (!_staticFilter.matches(
+        t,
+        allTasksById: allById,
+        planningController: widget.planningController,
+      )) {
+        return false;
       }
       if (q.isNotEmpty) {
         final String hay =
@@ -136,14 +223,14 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
 
   int _taskCountForProject(
     Project project,
-    List<TaskSummary> topLevel,
+    List<TaskSummary> scopedPool,
     List<TaskList> lists,
   ) {
     final Set<String> childListIds = lists
         .where((TaskList l) => l.projectId == project.id)
         .map((TaskList l) => l.id)
         .toSet();
-    return topLevel
+    return scopedPool
         .where(
           (TaskSummary t) =>
               t.projectId == project.id ||
@@ -152,14 +239,45 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
         .length;
   }
 
-  int _taskCountForList(TaskList list, List<TaskSummary> topLevel) {
-    return topLevel.where((TaskSummary t) => t.listId == list.id).length;
+  int _taskCountForList(TaskList list, List<TaskSummary> scopedPool) {
+    return scopedPool.where((TaskSummary t) => t.listId == list.id).length;
+  }
+
+  String? _containerLabelFor(
+    TaskSummary task,
+    List<Project> projects,
+    List<TaskList> lists,
+  ) {
+    if (_selectedListId != null) return null;
+    final TaskList? list = task.listId == null
+        ? null
+        : lists.where((TaskList l) => l.id == task.listId).firstOrNull;
+    if (_selectedProjectId != null) {
+      return list?.name;
+    }
+    final Project? proj = task.projectId == null
+        ? null
+        : projects.where((Project p) => p.id == task.projectId).firstOrNull;
+    if (proj != null && list != null) {
+      return '${proj.name} / ${list.name}';
+    }
+    return proj?.name ?? list?.name;
+  }
+
+  String? _roleLabelFor(TaskSummary task, Map<String, TaskSummary> allById) {
+    final PlanningController? planning = widget.planningController;
+    if (planning == null) return null;
+    return planning
+        .effectiveRoleForTask(task, taskById: allById)
+        ?.role
+        .name;
   }
 
   void _selectAll() {
     setState(() {
       _selectedProjectId = null;
       _selectedListId = null;
+      _resetPagination();
     });
   }
 
@@ -168,6 +286,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
       _selectedProjectId = project.id;
       _selectedListId = null;
       _collapsedProjects.remove(project.id);
+      _resetPagination();
     });
   }
 
@@ -179,6 +298,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
       if (_selectedProjectId != null) {
         _collapsedProjects.remove(_selectedProjectId);
       }
+      _resetPagination();
     });
   }
 
@@ -232,6 +352,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
           name: name,
           keyPrefix: prefix.isEmpty ? null : prefix,
         ),
+        workspaceId: widget.filterWorkspaceId ?? widget.workspaceId,
       );
       if (mounted) {
         _selectProject(created);
@@ -240,7 +361,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
   }
 
   Future<void> _createListDialog({String? initialProjectId}) async {
-    final List<Project> projects = widget.workspacesController.projects;
+    final List<Project> projects = _scopedProjects();
     String rawName = '';
     String? chosenProjectId = initialProjectId != null &&
             projects.any((Project p) => p.id == initialProjectId)
@@ -315,8 +436,17 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     );
     final String name = rawName.trim();
     if (ok == true && name.isNotEmpty) {
+      final Project? targetProject = chosenProjectId == null
+          ? null
+          : projects
+              .where((Project p) => p.id == chosenProjectId)
+              .firstOrNull;
+      final String targetWsId = targetProject?.workspaceId ??
+          widget.filterWorkspaceId ??
+          widget.workspaceId;
       final TaskList created = await widget.workspacesController.createList(
         CreateListRequest(name: name, projectId: chosenProjectId),
+        workspaceId: targetWsId,
       );
       if (mounted) {
         _selectList(created);
@@ -382,7 +512,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
               ? const PatchValue<String>.clear()
               : PatchValue<String>.value(prefix),
         ),
-        workspaceId: widget.workspaceId,
+        workspaceId: project.workspaceId,
       );
     } catch (error) {
       if (!mounted) {
@@ -395,7 +525,8 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
   }
 
   Future<void> _editListDialog(TaskList list, {required bool isProtected}) async {
-    final List<Project> projects = widget.workspacesController.projects;
+    final List<Project> projects =
+        widget.workspacesController.projectsFor(list.workspaceId);
     String rawName = list.name;
     String? chosenProjectId = list.projectId != null &&
             projects.any((Project p) => p.id == list.projectId)
@@ -486,8 +617,15 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                   ? const PatchValue<String>.clear()
                   : PatchValue<String>.value(chosenProjectId!)),
         ),
-        workspaceId: widget.workspaceId,
+        workspaceId: list.workspaceId,
       );
+      if (projectChanged) {
+        widget.tasksController.syncListProjectId(
+          list.workspaceId,
+          updated.id,
+          updated.projectId,
+        );
+      }
       if (mounted && _selectedListId == updated.id) {
         _selectList(updated);
       }
@@ -531,7 +669,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     try {
       await widget.workspacesController.deleteProject(
         project.id,
-        workspaceId: widget.workspaceId,
+        workspaceId: project.workspaceId,
       );
       if (!mounted) {
         return;
@@ -541,10 +679,10 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
           _selectedProjectId = null;
         }
         if (_selectedListId != null &&
-            !widget.workspacesController.lists
-                .any((TaskList l) => l.id == _selectedListId)) {
+            !_scopedLists().any((TaskList l) => l.id == _selectedListId)) {
           _selectedListId = null;
         }
+        _resetPagination();
       });
     } catch (error) {
       if (!mounted) {
@@ -586,7 +724,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     try {
       await widget.workspacesController.deleteList(
         list.id,
-        workspaceId: widget.workspaceId,
+        workspaceId: list.workspaceId,
       );
       if (!mounted) {
         return;
@@ -595,6 +733,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
         if (_selectedListId == list.id) {
           _selectedListId = null;
         }
+        _resetPagination();
       });
     } catch (error) {
       if (!mounted) {
@@ -778,7 +917,10 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     }
   }
 
-  Future<void> _quickAddInStatus(TaskStatus status) async {
+  Future<void> _quickAddInStatus(
+    TaskStatus status, {
+    String? targetWorkspaceId,
+  }) async {
     String rawTitle = '';
     final bool? ok = await showDialog<bool>(
       context: context,
@@ -808,7 +950,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     final String title = rawTitle.trim();
     if (ok == true && title.isNotEmpty) {
       await widget.tasksController.createTask(
-        widget.workspaceId,
+        targetWorkspaceId ?? widget.filterWorkspaceId ?? widget.workspaceId,
         CreateTaskRequest(
           title: title,
           status: status,
@@ -879,10 +1021,13 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
         if (widget.planningController != null) widget.planningController!,
       ]),
       builder: (BuildContext context, Widget? _) {
-        final List<Project> projects = widget.workspacesController.projects;
-        final List<TaskList> lists = widget.workspacesController.lists;
+        final List<Project> projects = _scopedProjects();
+        final List<TaskList> lists = _scopedLists();
         final Workspace? activeWs = widget.workspacesController.workspaces
-            .where((Workspace w) => w.id == widget.workspaceId)
+            .where(
+              (Workspace w) =>
+                  w.id == (widget.filterWorkspaceId ?? widget.workspaceId),
+            )
             .firstOrNull;
         final Project? selectedProject = _selectedProjectId == null
             ? null
@@ -892,17 +1037,30 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
         final TaskList? selectedList = _selectedListId == null
             ? null
             : lists.where((TaskList l) => l.id == _selectedListId).firstOrNull;
-        final bool selectedListProtected = selectedList?.isProtected(
-              workspace: activeWs,
-              allWorkspaceLists: lists,
-            ) ??
-            true;
-        final List<TaskSummary> topLevelTasks =
-            _workspaceTopLevelTasks(widget.tasksController.tasks);
+        final Workspace? selectedListWs = selectedList == null
+            ? activeWs
+            : widget.workspacesController.workspaces
+                .where((Workspace w) => w.id == selectedList.workspaceId)
+                .firstOrNull;
+        final bool selectedListProtected = selectedList == null
+            ? true
+            : selectedList.isProtected(
+                workspace: selectedListWs,
+                allWorkspaceLists: widget.workspacesController.listsFor(
+                  selectedList.workspaceId,
+                ),
+              );
+        final Map<String, TaskSummary> allById =
+            widget.tasksController.allTasksById;
+        final List<TaskSummary> scopedPool =
+            _scopedTasksPool(widget.tasksController);
         final List<TaskSummary> tasks = _filteredTasks(
-          widget.tasksController.tasks,
+          scopedPool,
           lists,
+          allById,
         );
+        final String writeWsId =
+            _effectiveWriteWorkspaceId(selectedProject, selectedList);
 
         return LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
@@ -911,6 +1069,8 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                 : MediaQuery.sizeOf(context).width;
             final bool isMobile = AsodyaSpacing.isMobile(width);
             final bool showSideRail = width >= 900 && !_explorerCollapsed;
+            final double boardCanvasWidth =
+                showSideRail ? (width - 264).clamp(320, 4000) : width;
 
             final Widget canvas = Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -921,18 +1081,67 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                   activeWs: activeWs,
                   projects: projects,
                   allLists: lists,
-                  topLevelTasks: topLevelTasks,
+                  topLevelTasks: scopedPool,
+                  matchedCount: tasks.length,
                   selectedProject: selectedProject,
                   selectedList: selectedList,
                   selectedListProtected: selectedListProtected,
                   isWide: width >= 900,
                 ),
+                if (_filtersExpanded)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AsodyaSpacing.md,
+                      AsodyaSpacing.sm,
+                      AsodyaSpacing.md,
+                      0,
+                    ),
+                    child: TaskStructuredFilterBar(
+                      filter: _staticFilter,
+                      workspacesController: widget.workspacesController,
+                      planningController: widget.planningController,
+                      showWorkspaceFacet: _isAllWorkspaces,
+                      showContainerFacets: false,
+                      showSubtaskToggle: true,
+                      scopeWorkspaceId: widget.filterWorkspaceId,
+                      matchedCount: tasks.length,
+                      totalCount: scopedPool.length,
+                      onChanged: (TaskStaticFilter next) => setState(() {
+                        _staticFilter = next;
+                        _columnWindowStart = 0;
+                        _resetPagination();
+                      }),
+                    ),
+                  ),
                 Expanded(
                   child: !_boardMode
-                      ? _buildStructuredList(context, tasks)
+                      ? _buildStructuredList(
+                          context,
+                          tasks,
+                          projects: projects,
+                          lists: lists,
+                          allById: allById,
+                          writeWsId: writeWsId,
+                        )
                       : (isMobile
-                          ? _buildMobileStatusView(context, tokens, tasks)
-                          : _buildDesktopKanbanBoard(context, tokens, tasks)),
+                          ? _buildMobileStatusView(
+                              context,
+                              tokens,
+                              tasks,
+                              projects: projects,
+                              lists: lists,
+                              allById: allById,
+                            )
+                          : _buildDesktopKanbanBoard(
+                              context,
+                              tokens,
+                              tasks,
+                              boardWidth: boardCanvasWidth,
+                              projects: projects,
+                              lists: lists,
+                              allById: allById,
+                              writeWsId: writeWsId,
+                            )),
                 ),
               ],
             );
@@ -957,7 +1166,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                     activeWs: activeWs,
                     projects: projects,
                     allLists: lists,
-                    topLevelTasks: topLevelTasks,
+                    topLevelTasks: scopedPool,
                     inBottomSheet: false,
                   ),
                 ),
@@ -977,13 +1186,15 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     required List<Project> projects,
     required List<TaskList> allLists,
     required List<TaskSummary> topLevelTasks,
+    required int matchedCount,
     required Project? selectedProject,
     required TaskList? selectedList,
     required bool selectedListProtected,
     required bool isWide,
   }) {
     final TextTheme textTheme = Theme.of(context).textTheme;
-    final String wsName = activeWs?.name ?? 'Workspace';
+    final String wsName =
+        _isAllWorkspaces ? 'All Workspaces' : (activeWs?.name ?? 'Workspace');
     final PlanningController? planning = widget.planningController;
 
     final RoleTargetType? activeRoleTargetType = selectedList != null
@@ -1216,6 +1427,34 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                   ),
                 ),
 
+              AsodyaBadge(
+                key: TasksKanbanView.includeSubtasksChipKey,
+                label: _staticFilter.includeSubtasks
+                    ? 'Subtasks: Shown ($matchedCount)'
+                    : 'Subtasks: Hidden ($matchedCount)',
+                tone: _staticFilter.includeSubtasks
+                    ? AsodyaBadgeTone.info
+                    : AsodyaBadgeTone.neutral,
+                onTap: () => setState(() {
+                  _staticFilter = _staticFilter.copyWith(
+                    includeSubtasks: !_staticFilter.includeSubtasks,
+                  );
+                  _resetPagination();
+                }),
+              ),
+              AsodyaButton(
+                key: TasksKanbanView.toggleFiltersButtonKey,
+                label: _staticFilter.hasActiveFilters
+                    ? 'Filters (${_staticFilter.activeFacetCount})'
+                    : 'Filters',
+                size: AsodyaButtonSize.small,
+                variant: _filtersExpanded || _staticFilter.hasActiveFilters
+                    ? AsodyaButtonVariant.secondary
+                    : AsodyaButtonVariant.ghost,
+                leading: const AsodyaIcon(AsodyaIcons.filter, size: 13),
+                onPressed: () =>
+                    setState(() => _filtersExpanded = !_filtersExpanded),
+              ),
               AsodyaButton(
                 key: TasksKanbanView.viewModeToggleKey,
                 label: _boardMode ? 'List View' : 'Kanban Board',
@@ -1313,7 +1552,9 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  activeWs?.name ?? 'Workspace Explorer',
+                  _isAllWorkspaces
+                      ? 'All Workspaces'
+                      : (activeWs?.name ?? 'Workspace Explorer'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.titleSmall?.copyWith(
@@ -1732,47 +1973,109 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     );
   }
 
-  Widget _buildStructuredList(BuildContext context, List<TaskSummary> tasks) {
+  Widget _buildStructuredList(
+    BuildContext context,
+    List<TaskSummary> tasks, {
+    required List<Project> projects,
+    required List<TaskList> lists,
+    required Map<String, TaskSummary> allById,
+    required String writeWsId,
+  }) {
     if (tasks.isEmpty) {
       return AsodyaEmptyState(
         state: AsodyaVisualState.emptyProjects,
         title: 'No matching items',
-        body: 'Create a task or select another project or list from the tree.',
+        body: 'Create a task or adjust your active project, list, or filters.',
         primaryActionLabel: 'Add Task',
-        onPrimaryAction: () => _quickAddInStatus(TaskStatus.todo),
+        onPrimaryAction: () =>
+            _quickAddInStatus(TaskStatus.todo, targetWorkspaceId: writeWsId),
       );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.all(AsodyaSpacing.lg),
-      itemCount: tasks.length,
-      separatorBuilder: (BuildContext _, int _) =>
-          const SizedBox(height: AsodyaSpacing.sm),
-      itemBuilder: (BuildContext context, int index) {
-        final TaskSummary task = tasks[index];
-        return Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 880),
-            child: TaskSummaryCard(
-              task: task,
-              selected: widget.tasksController.selectedTask?.id == task.id,
-              onTap: () => widget.onInspectTask(task),
-              onToggleComplete: () =>
-                  widget.tasksController.toggleTaskCompleted(task),
+    final int totalPages = ((tasks.length - 1) ~/ _listPageSize) + 1;
+    final int safePage = _listPage.clamp(0, totalPages - 1);
+    final int start = safePage * _listPageSize;
+    final int end = (start + _listPageSize).clamp(0, tasks.length);
+    final List<TaskSummary> pageItems = tasks.sublist(start, end);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.all(AsodyaSpacing.lg),
+            itemCount: pageItems.length,
+            separatorBuilder: (BuildContext _, int _) =>
+                const SizedBox(height: AsodyaSpacing.sm),
+            itemBuilder: (BuildContext context, int index) {
+              final TaskSummary task = pageItems[index];
+              final String? parentTitle =
+                  (task.parentTaskId != null && task.parentTaskId!.isNotEmpty)
+                      ? allById[task.parentTaskId!]?.title
+                      : null;
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 880),
+                  child: TaskSummaryCard(
+                    task: task,
+                    selected:
+                        widget.tasksController.selectedTask?.id == task.id,
+                    subtaskCount:
+                        widget.tasksController.descendantCountFor(task.id),
+                    parentTitle: parentTitle,
+                    roleLabel: _roleLabelFor(task, allById),
+                    containerLabel: _containerLabelFor(task, projects, lists),
+                    onTap: () => widget.onInspectTask(task),
+                    onToggleComplete: () =>
+                        widget.tasksController.toggleTaskCompleted(task),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        if (totalPages > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AsodyaSpacing.lg,
+              0,
+              AsodyaSpacing.lg,
+              AsodyaSpacing.md,
+            ),
+            child: AsodyaPaginationBar(
+              page: safePage,
+              totalPages: totalPages,
+              summaryText:
+                  'Showing ${start + 1}-$end of ${tasks.length} tasks',
+              onPageChanged: (int next) => setState(() => _listPage = next),
             ),
           ),
-        );
-      },
+      ],
     );
+  }
+
+  List<TaskStatus> _activeStatuses() {
+    if (_staticFilter.statuses.isEmpty) {
+      return TaskStatus.values;
+    }
+    return TaskStatus.values
+        .where(_staticFilter.statuses.contains)
+        .toList(growable: false);
   }
 
   Widget _buildMobileStatusView(
     BuildContext context,
     AsodyaColorTokens tokens,
-    List<TaskSummary> tasks,
-  ) {
-    final List<TaskSummary> columnItems = tasks
-        .where((TaskSummary t) => t.status == _mobileActiveColumn)
-        .toList();
+    List<TaskSummary> tasks, {
+    required List<Project> projects,
+    required List<TaskList> lists,
+    required Map<String, TaskSummary> allById,
+  }) {
+    final List<TaskStatus> statuses = _activeStatuses();
+    final TaskStatus active = statuses.contains(_mobileActiveColumn)
+        ? _mobileActiveColumn
+        : statuses.first;
+    final List<TaskSummary> columnItems =
+        tasks.where((TaskSummary t) => t.status == active).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1782,12 +2085,13 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
           padding: const EdgeInsets.all(AsodyaSpacing.md),
           child: Row(
             children: <Widget>[
-              for (final TaskStatus s in TaskStatus.values) ...<Widget>[
+              for (final TaskStatus s in statuses) ...<Widget>[
                 AsodyaButton(
+                  key: TasksKanbanView.statusJumpChipKey(s),
                   label:
                       '${taskStatusLabel(s)} (${tasks.where((TaskSummary t) => t.status == s).length})',
                   size: AsodyaButtonSize.small,
-                  variant: _mobileActiveColumn == s
+                  variant: active == s
                       ? AsodyaButtonVariant.primary
                       : AsodyaButtonVariant.secondary,
                   onPressed: () => setState(() => _mobileActiveColumn = s),
@@ -1801,8 +2105,11 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
           child: _buildColumnBody(
             context,
             tokens,
-            _mobileActiveColumn,
+            active,
             columnItems,
+            projects: projects,
+            lists: lists,
+            allById: allById,
           ),
         ),
       ],
@@ -1812,25 +2119,233 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
   Widget _buildDesktopKanbanBoard(
     BuildContext context,
     AsodyaColorTokens tokens,
-    List<TaskSummary> tasks,
-  ) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.all(AsodyaSpacing.lg),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          for (final TaskStatus status in TaskStatus.values) ...<Widget>[
-            _buildKanbanColumn(
-              context,
-              tokens,
-              status,
-              tasks.where((TaskSummary t) => t.status == status).toList(),
-            ),
-            const SizedBox(width: AsodyaSpacing.md),
-          ],
-        ],
-      ),
+    List<TaskSummary> tasks, {
+    required double boardWidth,
+    required List<Project> projects,
+    required List<TaskList> lists,
+    required Map<String, TaskSummary> allById,
+    required String writeWsId,
+  }) {
+    final List<TaskStatus> allStatuses = _activeStatuses();
+    final int maxVisibleCols = boardWidth >= 740 ? 3 : 2;
+    final bool needsHorizontalPaging = allStatuses.length > maxVisibleCols;
+    final int maxStart = needsHorizontalPaging
+        ? allStatuses.length - maxVisibleCols
+        : 0;
+    final int safeStart = _columnWindowStart.clamp(0, maxStart);
+    final List<TaskStatus> visibleStatuses =
+        (!_showAllColumns && needsHorizontalPaging)
+            ? allStatuses.sublist(safeStart, safeStart + maxVisibleCols)
+            : allStatuses;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        // Horizontal column navigation + status quick-jump strip.
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AsodyaSpacing.md,
+            vertical: AsodyaSpacing.xs,
+          ),
+          decoration: BoxDecoration(
+            color: tokens.surfaceL2,
+            border: Border(bottom: BorderSide(color: tokens.border)),
+          ),
+          child: Wrap(
+            spacing: AsodyaSpacing.xs,
+            runSpacing: AsodyaSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: <Widget>[
+              Wrap(
+                spacing: AsodyaSpacing.xs,
+                runSpacing: AsodyaSpacing.xs,
+                children: <Widget>[
+                  for (int i = 0; i < allStatuses.length; i++) ...<Widget>[
+                    Builder(
+                      builder: (BuildContext context) {
+                        final TaskStatus s = allStatuses[i];
+                        final int count = tasks
+                            .where((TaskSummary t) => t.status == s)
+                            .length;
+                        final bool isVisible = visibleStatuses.contains(s);
+                        return InkWell(
+                          key: TasksKanbanView.statusJumpChipKey(s),
+                          borderRadius: AsodyaRadius.controlBorder,
+                          onTap: () {
+                            if (_showAllColumns || !needsHorizontalPaging) {
+                              return;
+                            }
+                            setState(() {
+                              if (i < safeStart) {
+                                _columnWindowStart = i;
+                              } else if (i >= safeStart + maxVisibleCols) {
+                                _columnWindowStart =
+                                    (i - maxVisibleCols + 1).clamp(0, maxStart);
+                              }
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isVisible
+                                  ? tokens.brandPurple.withValues(alpha: 0.12)
+                                  : tokens.surfaceL1,
+                              borderRadius: AsodyaRadius.controlBorder,
+                              border: Border.all(
+                                color: isVisible
+                                    ? tokens.brandPurple
+                                    : tokens.border,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: taskStatusAccentColor(s, tokens),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  '${taskStatusLabel(s)} ($count)',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelSmall
+                                      ?.copyWith(
+                                        color: isVisible
+                                            ? tokens.brandPurple
+                                            : tokens.inkMuted,
+                                        fontWeight: isVisible
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+              if (needsHorizontalPaging)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (!_showAllColumns) ...<Widget>[
+                      IconButton(
+                        key: TasksKanbanView.columnPrevWindowKey,
+                        tooltip: 'Previous status columns',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: safeStart > 0
+                            ? () => setState(
+                                  () => _columnWindowStart = safeStart - 1,
+                                )
+                            : null,
+                        icon: const Icon(Icons.chevron_left, size: 18),
+                      ),
+                      Text(
+                        'Columns ${safeStart + 1}-${safeStart + visibleStatuses.length} of ${allStatuses.length}',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: tokens.inkMuted,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                      IconButton(
+                        key: TasksKanbanView.columnNextWindowKey,
+                        tooltip: 'Next status columns',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: safeStart < maxStart
+                            ? () => setState(
+                                  () => _columnWindowStart = safeStart + 1,
+                                )
+                            : null,
+                        icon: const Icon(Icons.chevron_right, size: 18),
+                      ),
+                    ],
+                    AsodyaButton(
+                      key: TasksKanbanView.columnWindowModeToggleKey,
+                      label: _showAllColumns
+                          ? 'Limit $maxVisibleCols'
+                          : 'All ${allStatuses.length}',
+                      size: AsodyaButtonSize.small,
+                      variant: AsodyaButtonVariant.ghost,
+                      onPressed: () =>
+                          setState(() => _showAllColumns = !_showAllColumns),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: (!_showAllColumns || !needsHorizontalPaging)
+              ? Padding(
+                  padding: const EdgeInsets.all(AsodyaSpacing.md),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (int i = 0; i < visibleStatuses.length; i++) ...<Widget>[
+                        Expanded(
+                          child: _buildKanbanColumn(
+                            context,
+                            tokens,
+                            visibleStatuses[i],
+                            tasks
+                                .where(
+                                  (TaskSummary t) =>
+                                      t.status == visibleStatuses[i],
+                                )
+                                .toList(),
+                            projects: projects,
+                            lists: lists,
+                            allById: allById,
+                            writeWsId: writeWsId,
+                          ),
+                        ),
+                        if (i + 1 < visibleStatuses.length)
+                          const SizedBox(width: AsodyaSpacing.md),
+                      ],
+                    ],
+                  ),
+                )
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.all(AsodyaSpacing.md),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (final TaskStatus status in visibleStatuses) ...<Widget>[
+                        SizedBox(
+                          width: 296,
+                          child: _buildKanbanColumn(
+                            context,
+                            tokens,
+                            status,
+                            tasks
+                                .where((TaskSummary t) => t.status == status)
+                                .toList(),
+                            projects: projects,
+                            lists: lists,
+                            allById: allById,
+                            writeWsId: writeWsId,
+                          ),
+                        ),
+                        const SizedBox(width: AsodyaSpacing.md),
+                      ],
+                    ],
+                  ),
+                ),
+        ),
+      ],
     );
   }
 
@@ -1838,8 +2353,12 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     BuildContext context,
     AsodyaColorTokens tokens,
     TaskStatus status,
-    List<TaskSummary> items,
-  ) {
+    List<TaskSummary> items, {
+    required List<Project> projects,
+    required List<TaskList> lists,
+    required Map<String, TaskSummary> allById,
+    required String writeWsId,
+  }) {
     return DragTarget<TaskSummary>(
       onWillAcceptWithDetails: (DragTargetDetails<TaskSummary> d) =>
           d.data.status != status,
@@ -1853,7 +2372,6 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
         final bool hovering = candidateData.isNotEmpty;
         return Container(
           key: TasksKanbanView.columnKey(status),
-          width: 296,
           decoration: BoxDecoration(
             color: tokens.surfaceL1,
             borderRadius: AsodyaRadius.forAccentEdge(
@@ -1902,7 +2420,10 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                     IconButton(
                       tooltip: 'Add task to ${taskStatusLabel(status)}',
                       visualDensity: VisualDensity.compact,
-                      onPressed: () => _quickAddInStatus(status),
+                      onPressed: () => _quickAddInStatus(
+                        status,
+                        targetWorkspaceId: writeWsId,
+                      ),
                       icon: AsodyaIcon(
                         AsodyaIcons.add,
                         size: 14,
@@ -1914,7 +2435,15 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
               ),
               Divider(height: 1, color: tokens.border),
               Expanded(
-                child: _buildColumnBody(context, tokens, status, items),
+                child: _buildColumnBody(
+                  context,
+                  tokens,
+                  status,
+                  items,
+                  projects: projects,
+                  lists: lists,
+                  allById: allById,
+                ),
               ),
             ],
           ),
@@ -1927,8 +2456,11 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
     BuildContext context,
     AsodyaColorTokens tokens,
     TaskStatus status,
-    List<TaskSummary> items,
-  ) {
+    List<TaskSummary> items, {
+    required List<Project> projects,
+    required List<TaskList> lists,
+    required Map<String, TaskSummary> allById,
+  }) {
     if (items.isEmpty) {
       return Center(
         child: Padding(
@@ -1944,32 +2476,117 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.all(AsodyaSpacing.sm),
-      itemCount: items.length,
-      separatorBuilder: (BuildContext _, int _) =>
-          const SizedBox(height: AsodyaSpacing.sm),
-      itemBuilder: (BuildContext context, int index) {
-        final TaskSummary task = items[index];
-        final Widget card = TaskSummaryCard(
-          task: task,
-          compact: true,
-          selected: widget.tasksController.selectedTask?.id == task.id,
-          onTap: () => widget.onInspectTask(task),
-          onToggleComplete: () =>
-              widget.tasksController.toggleTaskCompleted(task),
-        );
+    final int totalPages = ((items.length - 1) ~/ _columnPageSize) + 1;
+    final int safePage =
+        (_columnPageByStatus[status] ?? 0).clamp(0, totalPages - 1);
+    final int start = safePage * _columnPageSize;
+    final int end = (start + _columnPageSize).clamp(0, items.length);
+    final List<TaskSummary> pageItems = items.sublist(start, end);
 
-        return Draggable<TaskSummary>(
-          data: task,
-          feedback: Material(
-            color: Colors.transparent,
-            child: SizedBox(width: 280, child: card),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.all(AsodyaSpacing.sm),
+            itemCount: pageItems.length,
+            separatorBuilder: (BuildContext _, int _) =>
+                const SizedBox(height: AsodyaSpacing.sm),
+            itemBuilder: (BuildContext context, int index) {
+              final TaskSummary task = pageItems[index];
+              final String? parentTitle =
+                  (task.parentTaskId != null && task.parentTaskId!.isNotEmpty)
+                      ? allById[task.parentTaskId!]?.title
+                      : null;
+              final Widget card = TaskSummaryCard(
+                task: task,
+                compact: true,
+                selected: widget.tasksController.selectedTask?.id == task.id,
+                subtaskCount:
+                    widget.tasksController.descendantCountFor(task.id),
+                parentTitle: parentTitle,
+                roleLabel: _roleLabelFor(task, allById),
+                containerLabel: _containerLabelFor(task, projects, lists),
+                onTap: () => widget.onInspectTask(task),
+                onToggleComplete: () =>
+                    widget.tasksController.toggleTaskCompleted(task),
+              );
+
+              return Draggable<TaskSummary>(
+                data: task,
+                feedback: Material(
+                  color: Colors.transparent,
+                  child: SizedBox(width: 280, child: card),
+                ),
+                childWhenDragging: Opacity(opacity: 0.4, child: card),
+                child: card,
+              );
+            },
           ),
-          childWhenDragging: Opacity(opacity: 0.4, child: card),
-          child: card,
-        );
-      },
+        ),
+        if (totalPages > 1) ...<Widget>[
+          Divider(height: 1, color: tokens.border),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AsodyaSpacing.sm,
+              vertical: 4,
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    '${start + 1}-$end of ${items.length}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.inkMuted,
+                        ),
+                  ),
+                ),
+                IconButton(
+                  key: TasksKanbanView.columnPrevPageKey(status),
+                  tooltip: 'Previous page in ${taskStatusLabel(status)}',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 26,
+                    minHeight: 26,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onPressed: safePage > 0
+                      ? () => setState(
+                            () => _columnPageByStatus[status] = safePage - 1,
+                          )
+                      : null,
+                  icon: const Icon(Icons.chevron_left, size: 16),
+                ),
+                Text(
+                  '${safePage + 1}/$totalPages',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.inkPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                IconButton(
+                  key: TasksKanbanView.columnNextPageKey(status),
+                  tooltip: 'Next page in ${taskStatusLabel(status)}',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 26,
+                    minHeight: 26,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onPressed: safePage + 1 < totalPages
+                      ? () => setState(
+                            () => _columnPageByStatus[status] = safePage + 1,
+                          )
+                      : null,
+                  icon: const Icon(Icons.chevron_right, size: 16),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

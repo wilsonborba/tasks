@@ -180,6 +180,9 @@ class TaskSummaryCard extends StatelessWidget {
     this.subtasksExpanded = false,
     this.compact = false,
     this.dragHandle,
+    this.parentTitle,
+    this.roleLabel,
+    this.containerLabel,
   });
 
   final TaskSummary task;
@@ -192,6 +195,9 @@ class TaskSummaryCard extends StatelessWidget {
   final bool subtasksExpanded;
   final bool compact;
   final Widget? dragHandle;
+  final String? parentTitle;
+  final String? roleLabel;
+  final String? containerLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -269,10 +275,15 @@ class TaskSummaryCard extends StatelessWidget {
       tone: taskStatusTone(task.status),
     );
 
+    final String? effectiveSubtitle =
+        (parentTitle != null && parentTitle!.trim().isNotEmpty)
+            ? 'Subtask of ${parentTitle!.trim()}'
+            : task.taskKey;
+
     return AsodyaWorkspaceCard(
       maxWidth: null,
       title: task.title,
-      subtitle: task.taskKey,
+      subtitle: effectiveSubtitle,
       selected: selected,
       accentEdge: selected ? AsodyaAccentEdge.left : null,
       accentColor: selected ? stripeColor : null,
@@ -281,6 +292,16 @@ class TaskSummaryCard extends StatelessWidget {
       trailing: trailingActions,
       metadata: <Widget>[
         if (narrowViewport) statusPill,
+        if (containerLabel != null && containerLabel!.trim().isNotEmpty)
+          AsodyaBadge(
+            label: containerLabel!.trim(),
+            tone: AsodyaBadgeTone.neutral,
+          ),
+        if (roleLabel != null && roleLabel!.trim().isNotEmpty)
+          AsodyaBadge(
+            label: roleLabel!.trim(),
+            tone: AsodyaBadgeTone.info,
+          ),
         if (task.taskKind == TaskKind.workItem)
           const AsodyaBadge(
             label: 'Work Item',
