@@ -506,6 +506,13 @@ class TaskDetail {
   String get title => summary.title;
   int get revision => summary.revision;
 
+  TaskDetail copyWithSummary(TaskSummary nextSummary) => TaskDetail(
+        summary: nextSummary,
+        description: description,
+        checklist: checklist,
+        customFields: customFields,
+      );
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         ...summary.toJson(),
         'description': description,

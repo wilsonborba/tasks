@@ -584,6 +584,9 @@ class TasksController extends ChangeNotifier {
   List<TaskSummary> _suggestions = const <TaskSummary>[];
   final Map<String, List<TaskSummary>> _subtasksByParent =
       <String, List<TaskSummary>>{};
+  final Map<String, List<Attachment>> _attachmentsByTask =
+      <String, List<Attachment>>{};
+  bool _uploadingAttachment = false;
   TaskDetail? _selectedTask;
   TaskScheduleState? _selectedSchedule;
   List<TaskReminder> _selectedReminders = const <TaskReminder>[];
@@ -803,11 +806,61 @@ class TasksController extends ChangeNotifier {
     );
   }
 
+  List<Attachment> attachmentsFor(String taskId) =>
+      _attachmentsByTask[taskId] ?? const <Attachment>[];
+  bool get isUploadingAttachment => _uploadingAttachment;
+
+  Future<List<Attachment>> loadAttachments(String taskId) async {
+    final List<Attachment> items = await _repository.listAttachments(taskId);
+    _attachmentsByTask[taskId] = List<Attachment>.unmodifiable(items);
+    notifyListeners();
+    return _attachmentsByTask[taskId]!;
+  }
+
+  Future<Attachment> uploadAttachment({
+    required String taskId,
+    required String filename,
+    required Uint8List bytes,
+    String contentType = 'application/octet-stream',
+  }) async {
+    _uploadingAttachment = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final Attachment created = await _repository.uploadAttachment(
+        taskId: taskId,
+        filename: filename,
+        bytes: bytes,
+        contentType: contentType,
+      );
+      _attachmentsByTask[taskId] = List<Attachment>.unmodifiable(<Attachment>[
+        created,
+        ...attachmentsFor(taskId).where((Attachment a) => a.id != created.id),
+      ]);
+      return created;
+    } on ApiException catch (error) {
+      _errorMessage = error.text;
+      rethrow;
+    } finally {
+      _uploadingAttachment = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteAttachment(String taskId, String attachmentId) async {
+    await _repository.deleteAttachment(attachmentId);
+    _attachmentsByTask[taskId] = List<Attachment>.unmodifiable(
+      attachmentsFor(taskId).where((Attachment a) => a.id != attachmentId),
+    );
+    notifyListeners();
+  }
+
   Future<void> deleteTask(String taskId) async {
     await _repository.deleteTask(taskId);
     _tasks = List<TaskSummary>.unmodifiable(
       _tasks.where((TaskSummary item) => item.id != taskId),
     );
+    _attachmentsByTask.remove(taskId);
     for (final String parentId in _subtasksByParent.keys.toList()) {
       _subtasksByParent[parentId] = List<TaskSummary>.unmodifiable(
         _subtasksByParent[parentId]!.where((TaskSummary item) => item.id != taskId),
@@ -847,6 +900,13 @@ class TasksController extends ChangeNotifier {
       ),
     );
     _lastVisibilityState = state;
+    if (_selectedTask?.id == taskId) {
+      try {
+        final TaskDetail refreshed = await _repository.getTask(taskId);
+        _selectedTask = refreshed;
+        _replaceTaskSummary(refreshed.summary);
+      } catch (_) {}
+    }
     notifyListeners();
     return state;
   }
@@ -857,6 +917,13 @@ class TasksController extends ChangeNotifier {
       const UpdateTaskVisibilityRequest(visibility: 'private'),
     );
     _lastVisibilityState = state;
+    if (_selectedTask?.id == taskId) {
+      try {
+        final TaskDetail refreshed = await _repository.getTask(taskId);
+        _selectedTask = refreshed;
+        _replaceTaskSummary(refreshed.summary);
+      } catch (_) {}
+    }
     notifyListeners();
     return state;
   }
@@ -994,6 +1061,9 @@ class TasksController extends ChangeNotifier {
   }
 
   void _replaceTaskSummary(TaskSummary summary) {
+    if (_selectedTask != null && _selectedTask!.id == summary.id) {
+      _selectedTask = _selectedTask!.copyWithSummary(summary);
+    }
     final String? parentId =
         (summary.parentTaskId != null && summary.parentTaskId!.isNotEmpty)
             ? summary.parentTaskId

@@ -432,23 +432,37 @@ class _FakeTasksRepo implements TasksRepository {
         updatedAt: '2026-12-27T00:00:00Z',
       );
 
+  final List<Attachment> attachments = <Attachment>[];
+
+  @override
+  Future<List<Attachment>> listAttachments(String taskId) async =>
+      attachments.where((Attachment a) => a.taskId == taskId).toList();
+
   @override
   Future<Attachment> uploadAttachment({
     required String taskId,
     required String filename,
     required Uint8List bytes,
     String contentType = 'application/octet-stream',
-  }) async =>
-      Attachment(
-        id: 'att-1',
-        workspaceId: 'ws-1',
-        taskId: taskId,
-        filename: filename,
-        contentType: contentType,
-        sizeBytes: bytes.length,
-        actor: const Actor(actorType: ActorType.human, actorId: 'user-1'),
-        createdAt: '2026-12-27T00:00:00Z',
-      );
+  }) async {
+    final Attachment att = Attachment(
+      id: 'att-${attachments.length + 1}',
+      workspaceId: 'ws-1',
+      taskId: taskId,
+      filename: filename,
+      contentType: contentType,
+      sizeBytes: bytes.length,
+      actor: const Actor(actorType: ActorType.human, actorId: 'user-1'),
+      createdAt: '2026-12-27T00:00:00Z',
+    );
+    attachments.add(att);
+    return att;
+  }
+
+  @override
+  Future<void> deleteAttachment(String attachmentId) async {
+    attachments.removeWhere((Attachment a) => a.id == attachmentId);
+  }
 }
 
 class _FakePlanningRepo implements PlanningRepository {

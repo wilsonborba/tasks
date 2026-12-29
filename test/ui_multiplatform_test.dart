@@ -579,6 +579,8 @@ class _StubTasksRepo implements TasksRepository {
     );
   }
 
+  bool enforceRevisionMatch = false;
+
   @override
   Future<TaskDetail> updateTask(
     String taskId,
@@ -588,6 +590,15 @@ class _StubTasksRepo implements TasksRepository {
     lastUpdateRequest = request;
     final int idx = tasks.indexWhere((TaskSummary t) => t.id == taskId);
     final TaskSummary existing = idx >= 0 ? tasks[idx] : _task(taskId);
+    if (enforceRevisionMatch &&
+        request.revision != null &&
+        request.revision != existing.revision) {
+      throw const ApiException(
+        statusCode: 409,
+        code: 'revision_conflict',
+        text: 'Task was modified by another request. Refresh and retry.',
+      );
+    }
     final String nextWs = request.workspaceId ?? existing.workspaceId;
     final String? nextParent = !request.parentTaskId.isPresent
         ? existing.parentTaskId
@@ -659,8 +670,35 @@ class _StubTasksRepo implements TasksRepository {
   @override
   Future<TaskScheduleState> setSchedule(String taskId, ScheduleSpec spec) async {
     savedSchedule = spec;
+    final int idx = tasks.indexWhere((TaskSummary t) => t.id == taskId);
+    final TaskSummary existing = idx >= 0 ? tasks[idx] : _task(taskId);
+    final TaskSummary bumped = TaskSummary(
+      id: existing.id,
+      workspaceId: existing.workspaceId,
+      projectId: existing.projectId,
+      listId: existing.listId,
+      parentTaskId: existing.parentTaskId,
+      title: existing.title,
+      ownerAppId: existing.ownerAppId,
+      createdViaAppId: existing.createdViaAppId,
+      actor: existing.actor,
+      taskKind: existing.taskKind,
+      status: existing.status,
+      priority: existing.priority,
+      isImportant: existing.isImportant,
+      position: existing.position,
+      visibility: existing.visibility,
+      revision: existing.revision + 1,
+      hasBody: existing.hasBody,
+      nextDueAt: '2027-01-20T09:00:00+07:00',
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+    );
+    if (idx >= 0) {
+      tasks[idx] = bumped;
+    }
     return TaskScheduleState(
-      task: _task(taskId),
+      task: bumped,
       schedule: spec,
       nextDueAt: '2027-01-20T09:00:00+07:00',
     );
@@ -766,23 +804,37 @@ class _StubTasksRepo implements TasksRepository {
     );
   }
 
+  final List<Attachment> attachments = <Attachment>[];
+
+  @override
+  Future<List<Attachment>> listAttachments(String taskId) async =>
+      attachments.where((Attachment a) => a.taskId == taskId).toList();
+
   @override
   Future<Attachment> uploadAttachment({
     required String taskId,
     required String filename,
     required Uint8List bytes,
     String contentType = 'application/octet-stream',
-  }) async =>
-      Attachment(
-        id: 'att-1',
-        workspaceId: 'ws-personal',
-        taskId: taskId,
-        filename: filename,
-        contentType: contentType,
-        sizeBytes: bytes.length,
-        actor: const Actor(actorType: ActorType.human, actorId: 'user-uuid-42'),
-        createdAt: '2026-12-27T00:00:00Z',
-      );
+  }) async {
+    final Attachment created = Attachment(
+      id: 'att-${attachments.length + 1}',
+      workspaceId: 'ws-personal',
+      taskId: taskId,
+      filename: filename,
+      contentType: contentType,
+      sizeBytes: bytes.length,
+      actor: const Actor(actorType: ActorType.human, actorId: 'user-uuid-42'),
+      createdAt: '2026-12-27T00:00:00Z',
+    );
+    attachments.add(created);
+    return created;
+  }
+
+  @override
+  Future<void> deleteAttachment(String attachmentId) async {
+    attachments.removeWhere((Attachment a) => a.id == attachmentId);
+  }
 }
 
 class _StubPlanningRepo implements PlanningRepository {
@@ -3440,6 +3492,176 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('AI Drafts inbox is clear'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'TASKS.ATTACHMENTS.01 uploads, lists, opens, and deletes task attachments in TaskDetailInspector',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(1280, 900));
+        final _StubTasksRepo tasksRepo = _StubTasksRepo();
+        final TasksAppContainer container = _buildContainer(
+          tasksRepo: tasksRepo,
+        );
+        addTearDown(container.dispose);
+
+        Uri? openedUri;
+        final TaskDetail detail = TaskDetail(
+          summary: _task('t-1', title: 'Write release checklist'),
+          description: 'Checklist notes',
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AsodyaTheme.dark(),
+            home: Scaffold(
+              body: TaskDetailInspector(
+                task: detail,
+                settings: const AppSettings(),
+                tasksController: container.tasksController,
+                workspacesController: container.workspacesController,
+                planningController: container.planningController,
+                workspaceAllowsPublicSharing: true,
+                onClose: () {},
+                onOpenPublicRoute: (_) {},
+                onOpenUri: (Uri uri) => openedUri = uri,
+                onPickAttachmentOverride: () async => (
+                  filename: 'release-notes.pdf',
+                  bytes: Uint8List.fromList(utf8.encode('%PDF-1.4 sample')),
+                  contentType: 'application/pdf',
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('No files attached yet.'), findsOneWidget);
+
+        await tester.ensureVisible(
+          find.byKey(TaskDetailInspector.attachFileButtonKey),
+        );
+        await tester.tap(find.byKey(TaskDetailInspector.attachFileButtonKey));
+        await tester.pumpAndSettle();
+
+        expect(find.text('release-notes.pdf'), findsOneWidget);
+        expect(tasksRepo.attachments, hasLength(1));
+
+        // Open / download attachment.
+        final Finder downloadBtn = find.byKey(
+          const ValueKey<String>('task_inspector_download_attachment_att-1'),
+        );
+        await tester.ensureVisible(downloadBtn);
+        await tester.tap(downloadBtn);
+        await tester.pumpAndSettle();
+        expect(
+          openedUri?.toString(),
+          'https://api.asodya.com/apps/tasks/v1/attachments/att-1',
+        );
+
+        // Delete attachment with confirmation.
+        final Finder deleteBtn = find.byKey(
+          const ValueKey<String>('task_inspector_delete_attachment_att-1'),
+        );
+        await tester.ensureVisible(deleteBtn);
+        await tester.tap(deleteBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Remove'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('release-notes.pdf'), findsNothing);
+        expect(tasksRepo.attachments, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'TASKS.SCHEDULE.SYNC.01 updates selectedTask revision after schedule save and preserves unsaved edits without 409 conflict',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(1280, 900));
+        final _StubTasksRepo tasksRepo = _StubTasksRepo()
+          ..enforceRevisionMatch = true;
+        final TasksAppContainer container = _buildContainer(
+          tasksRepo: tasksRepo,
+        );
+        addTearDown(container.dispose);
+        await container.workspacesController.loadWorkspaces();
+        await container.tasksController.selectTask('t-1');
+        expect(container.tasksController.selectedTask!.revision, 1);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AsodyaTheme.dark(),
+            home: Scaffold(
+              body: ListenableBuilder(
+                listenable: container.tasksController,
+                builder: (BuildContext context, Widget? _) {
+                  return TaskDetailInspector(
+                    task: container.tasksController.selectedTask!,
+                    settings: const AppSettings(),
+                    tasksController: container.tasksController,
+                    workspacesController: container.workspacesController,
+                    workspaceAllowsPublicSharing: true,
+                    onClose: () {},
+                    onOpenPublicRoute: (_) {},
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. User makes unsaved edits in title & description before changing schedule.
+        await tester.enterText(
+          find.byType(TextField).first,
+          'Draft title before schedule edit',
+        );
+        await tester.enterText(
+          find.byType(TextField).at(1),
+          'Unsaved notes that must not be lost',
+        );
+        await tester.pump();
+
+        // 2. Schedule/recurrence save bumps backend revision 1 -> 2.
+        await container.tasksController.saveTaskSchedule(
+          't-1',
+          const ScheduleSpec(
+            mode: ScheduleMode.interval,
+            startAt: '2027-01-20T09:00:00+07:00',
+            everyN: 1,
+            unit: IntervalUnit.week,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(container.tasksController.selectedTask!.revision, 2);
+
+        // 3. Unsaved edits remain intact (not wiped by revision bump).
+        expect(
+          find.text('Draft title before schedule edit'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Unsaved notes that must not be lost'),
+          findsOneWidget,
+        );
+
+        // 4. Saving submits fresh revision=2 -> succeeds with zero 409 conflict!
+        await tester.ensureVisible(
+          find.byKey(TaskDetailInspector.saveButtonKey),
+        );
+        await tester.tap(find.byKey(TaskDetailInspector.saveButtonKey));
+        await tester.pumpAndSettle();
+
+        expect(tasksRepo.lastUpdateRequest?.revision, 2);
+        expect(find.text('Saved task changes.'), findsOneWidget);
+        expect(
+          find.byKey(TaskDetailInspector.rebaseConflictButtonKey),
+          findsNothing,
+        );
       },
     );
 
