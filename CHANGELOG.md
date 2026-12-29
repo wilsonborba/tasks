@@ -1,6 +1,21 @@
 # Changelog
 
 
+## v1.5.7 - 2026-12-29
+
+
+### Chores
+
+- Merge feature/25-static-filters-sync-and-kanban-paging into feature/main
+
+- Promote feature/main to development for v1.5.7
+
+
+### Features
+
+- Add structured static filter bar, full pagination sync, and Kanban horizontal/vertical paging (#25)
+
+
 ## v1.5.6 - 2026-12-29
 
 
@@ -11,6 +26,11 @@
 - Implement native URL launcher channel, Android browser queries, and URL-safe Fernet tokens
 
 - Reload subtasks immediately when moving selected task across workspaces
+
+
+### Chores
+
+- Prepare v1.5.6+14
 
 
 ### Features
