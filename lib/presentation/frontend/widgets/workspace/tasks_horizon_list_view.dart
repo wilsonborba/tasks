@@ -7,9 +7,12 @@ import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/api_envelope.dart';
+import '../../../../domain/models/planning_models.dart';
 import '../../../../domain/models/task_models.dart';
+import '../../../../domain/models/workspace_models.dart';
 import '../../../../domain/services/recurrence_engine.dart';
 import '../../../../domain/services/tasks_state_controller.dart';
+import '../../components/task_structured_filter_bar.dart';
 import '../../components/tasks_common_widgets.dart';
 import '../../handlers/tasks_ui_formatters.dart';
 
@@ -25,6 +28,7 @@ class TasksHorizonListView extends StatefulWidget {
     required this.tasksController,
     required this.onInspectTask,
     this.filterWorkspaceId,
+    this.workspacesController,
     this.planningController,
     this.searchQuery = '',
   });
@@ -42,6 +46,7 @@ class TasksHorizonListView extends StatefulWidget {
 
   final String workspaceId;
   final String? filterWorkspaceId;
+  final WorkspacesController? workspacesController;
   final TasksController tasksController;
   final PlanningController? planningController;
   final String searchQuery;
@@ -57,6 +62,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
   final TextEditingController _quickAddController = TextEditingController();
   final Set<String> _expandedSubtasks = <String>{};
   _HorizonStatusFilter _statusFilter = _HorizonStatusFilter.all;
+  TaskStaticFilter _staticFilter = const TaskStaticFilter();
   int _page = 0;
   bool _creating = false;
 
@@ -83,43 +89,168 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(covariant TasksHorizonListView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filterWorkspaceId != widget.filterWorkspaceId &&
+        widget.filterWorkspaceId != null &&
+        _staticFilter.workspaceId != null) {
+      _staticFilter = _staticFilter.copyWith(
+        clearWorkspaceId: true,
+        clearProjectId: true,
+        clearListId: true,
+      );
+      _page = 0;
+    }
+  }
+
+  String? _containerLabelFor(TaskSummary task) {
+    final WorkspacesController? wsCtrl = widget.workspacesController;
+    if (wsCtrl == null) return null;
+    final Project? proj = task.projectId == null
+        ? null
+        : wsCtrl.allProjects
+            .where((Project p) => p.id == task.projectId)
+            .firstOrNull;
+    final TaskList? list = task.listId == null
+        ? null
+        : wsCtrl.allLists
+            .where((TaskList l) => l.id == task.listId)
+            .firstOrNull;
+    if (proj != null && list != null) {
+      return '${proj.name} / ${list.name}';
+    }
+    if (proj != null) return proj.name;
+    if (list != null) return list.name;
+    return null;
+  }
+
+  String? _roleLabelFor(TaskSummary task, Map<String, TaskSummary> allById) {
+    final PlanningController? planning = widget.planningController;
+    if (planning == null) return null;
+    final ({UserRole role, RoleTargetType source})? eff =
+        planning.effectiveRoleForTask(task, taskById: allById);
+    return eff?.role.name;
+  }
+
+  bool _matchesSingleTask(
+    TaskSummary t, {
+    required Map<String, TaskSummary> allById,
+    required String normalizedQuery,
+  }) {
+    if (widget.filterWorkspaceId != null &&
+        t.workspaceId != widget.filterWorkspaceId) {
+      return false;
+    }
+    if (_statusFilter == _HorizonStatusFilter.open && t.isCompleted) {
+      return false;
+    }
+    if (_statusFilter == _HorizonStatusFilter.completed && !t.isCompleted) {
+      return false;
+    }
+    if (!_staticFilter.matches(
+      t,
+      allTasksById: allById,
+      planningController: widget.planningController,
+    )) {
+      return false;
+    }
+    if (normalizedQuery.isNotEmpty) {
+      final String hay =
+          '${t.title} ${t.taskKey ?? ''} ${t.ownerAppId}'.toLowerCase();
+      if (!hay.contains(normalizedQuery)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   List<TaskSummary> _applyFilters(
     List<TaskSummary> source,
     TasksController ctrl,
   ) {
     final String q = widget.searchQuery.trim().toLowerCase();
-    return source
-        .where((TaskSummary t) {
-          if (t.parentTaskId != null && t.parentTaskId!.isNotEmpty) {
-            return false;
-          }
-          if (widget.filterWorkspaceId != null &&
-              t.workspaceId != widget.filterWorkspaceId) {
-            return false;
-          }
-          if (_statusFilter == _HorizonStatusFilter.open && t.isCompleted) {
-            return false;
-          }
-          if (_statusFilter == _HorizonStatusFilter.completed &&
-              !t.isCompleted) {
-            return false;
-          }
-          if (q.isNotEmpty) {
-            final String hay =
-                '${t.title} ${t.taskKey ?? ''} ${t.ownerAppId}'.toLowerCase();
-            final bool childMatches = ctrl.subtasksFor(t.id).any(
-                  (TaskSummary sub) =>
-                      '${sub.title} ${sub.taskKey ?? ''} ${sub.ownerAppId}'
-                          .toLowerCase()
-                          .contains(q),
-                );
-            if (!hay.contains(q) && !childMatches) {
-              return false;
-            }
-          }
-          return true;
-        })
-        .toList(growable: false);
+    final Map<String, TaskSummary> allById = ctrl.allTasksById;
+    final bool flatSubtasks = _staticFilter.includeSubtasks;
+    final List<TaskSummary> loadedPool = ctrl.allLoadedTasks;
+
+    if (flatSubtasks) {
+      return loadedPool
+          .where(
+            (TaskSummary t) => _matchesSingleTask(
+              t,
+              allById: allById,
+              normalizedQuery: q,
+            ),
+          )
+          .toList(growable: false);
+    }
+
+    // Grouped mode: evaluate every loaded task (including subtasks) against all
+    // structured facets. If a subtask matches while its parent does not (for
+    // example, Completed subtask under an Open parent), surface the subtask
+    // directly so completed and filtered subtasks are never silently hidden.
+    final Set<String> directMatchIds = <String>{};
+    for (final TaskSummary t in loadedPool) {
+      if (_matchesSingleTask(t, allById: allById, normalizedQuery: q)) {
+        directMatchIds.add(t.id);
+      }
+    }
+
+    final List<TaskSummary> results = <TaskSummary>[];
+    final Set<String> includedIds = <String>{};
+
+    // Preserve server order for top-level tasks first.
+    for (final TaskSummary t in source) {
+      if (widget.filterWorkspaceId != null &&
+          t.workspaceId != widget.filterWorkspaceId) {
+        continue;
+      }
+      final bool selfMatches = directMatchIds.contains(t.id);
+      final bool childMatchesQuery = q.isNotEmpty &&
+          _matchesSingleTask(t, allById: allById, normalizedQuery: '') &&
+          ctrl.descendantsOf(t.id).any(
+                (TaskSummary sub) =>
+                    '${sub.title} ${sub.taskKey ?? ''} ${sub.ownerAppId}'
+                        .toLowerCase()
+                        .contains(q),
+              );
+      if ((selfMatches || childMatchesQuery) && includedIds.add(t.id)) {
+        results.add(t);
+      }
+    }
+
+    // Surface matching subtasks whose parent is NOT already included above.
+    for (final TaskSummary t in loadedPool) {
+      if (includedIds.contains(t.id) || !directMatchIds.contains(t.id)) {
+        continue;
+      }
+      final String? pid = t.parentTaskId;
+      if (pid == null || pid.isEmpty) {
+        if (includedIds.add(t.id)) {
+          results.add(t);
+        }
+        continue;
+      }
+      // Walk up ancestors; if any ancestor is already in directMatchIds or
+      // includedIds, keep this subtask nested under that visible ancestor.
+      bool ancestorVisible = false;
+      String? curPid = pid;
+      int hops = 0;
+      while (curPid != null && curPid.isNotEmpty && hops < 8) {
+        if (includedIds.contains(curPid) || directMatchIds.contains(curPid)) {
+          ancestorVisible = true;
+          break;
+        }
+        curPid = allById[curPid]?.parentTaskId;
+        hops += 1;
+      }
+      if (!ancestorVisible && includedIds.add(t.id)) {
+        results.add(t);
+      }
+    }
+
+    return results;
   }
 
   Future<void> _submitQuickAdd() async {
@@ -271,12 +402,20 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
       ),
     );
 
+    final Map<String, TaskSummary> allById = ctrl.allTasksById;
+    final String? parentTitle =
+        (task.parentTaskId != null && task.parentTaskId!.isNotEmpty)
+            ? allById[task.parentTaskId!]?.title
+            : null;
     final Widget card = TaskSummaryCard(
       task: task,
       selected: ctrl.selectedTask?.id == task.id,
-      subtaskCount: ctrl.subtasksFor(task.id).length,
+      subtaskCount: ctrl.descendantCountFor(task.id),
       subtasksExpanded: _expandedSubtasks.contains(task.id),
       dragHandle: dragHandle,
+      parentTitle: parentTitle,
+      roleLabel: _roleLabelFor(task, allById),
+      containerLabel: _containerLabelFor(task),
       onTap: () => widget.onInspectTask(task),
       onToggleComplete: () => ctrl.toggleTaskCompleted(task),
       onToggleImportant: () => ctrl.updateTask(
@@ -357,6 +496,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
     return ListenableBuilder(
       listenable: Listenable.merge(<Listenable>[
         widget.tasksController,
+        if (widget.workspacesController != null) widget.workspacesController!,
         if (widget.planningController != null) widget.planningController!,
       ]),
       builder: (BuildContext context, Widget? _) {
@@ -368,11 +508,17 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                 activeHorizon,
                 DateTime.now().toUtc(),
               );
+        final List<TaskSummary> allLoadedInScope = widget.filterWorkspaceId == null
+            ? ctrl.allLoadedTasks
+            : ctrl.allLoadedTasks
+                .where((TaskSummary t) => t.workspaceId == widget.filterWorkspaceId)
+                .toList(growable: false);
         final List<TaskSummary> allTasks = widget.filterWorkspaceId == null
             ? ctrl.tasks
             : ctrl.tasks
                 .where((TaskSummary t) => t.workspaceId == widget.filterWorkspaceId)
                 .toList(growable: false);
+        final List<TaskSummary> metricSource = allLoadedInScope;
         final List<TaskSummary> filtered = _applyFilters(allTasks, ctrl);
         final int totalPages =
             filtered.isEmpty ? 1 : ((filtered.length - 1) ~/ _pageSize) + 1;
@@ -388,10 +534,10 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                 : filtered.sublist(startIndex, endIndex);
 
         final int openCount =
-            allTasks.where((TaskSummary t) => !t.isCompleted).length;
-        final int completedCount = allTasks.length - openCount;
+            metricSource.where((TaskSummary t) => !t.isCompleted).length;
+        final int completedCount = metricSource.length - openCount;
         final int importantCount =
-            allTasks.where((TaskSummary t) => t.isImportant).length;
+            metricSource.where((TaskSummary t) => t.isImportant).length;
         final int goalsCount = widget.planningController?.goals.length ?? 0;
 
         final String headingTitle =
@@ -560,7 +706,7 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                       AsodyaFilterOption<_HorizonStatusFilter>(
                         value: _HorizonStatusFilter.all,
                         label: 'All',
-                        count: allTasks.length,
+                        count: metricSource.length,
                       ),
                       AsodyaFilterOption<_HorizonStatusFilter>(
                         value: _HorizonStatusFilter.open,
@@ -576,6 +722,29 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                     selectedValue: _statusFilter,
                     onSelected: (_HorizonStatusFilter next) => setState(() {
                       _statusFilter = next;
+                      if (_staticFilter.statuses.isNotEmpty) {
+                        _staticFilter = _staticFilter.copyWith(
+                          statuses: const <TaskStatus>{},
+                        );
+                      }
+                      _page = 0;
+                    }),
+                  ),
+                  const SizedBox(height: AsodyaSpacing.sm),
+                  TaskStructuredFilterBar(
+                    filter: _staticFilter,
+                    workspacesController: widget.workspacesController,
+                    planningController: widget.planningController,
+                    showWorkspaceFacet: widget.filterWorkspaceId == null,
+                    scopeWorkspaceId: widget.filterWorkspaceId,
+                    matchedCount: filtered.length,
+                    totalCount: metricSource.length,
+                    onChanged: (TaskStaticFilter next) => setState(() {
+                      if (next.statuses.isNotEmpty &&
+                          _statusFilter != _HorizonStatusFilter.all) {
+                        _statusFilter = _HorizonStatusFilter.all;
+                      }
+                      _staticFilter = next;
                       _page = 0;
                     }),
                   ),
@@ -649,9 +818,10 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                       primaryActionLabel:
                           allTasks.isNotEmpty ? 'Reset Filter' : 'Refresh Tasks',
                       onPrimaryAction: () {
-                        if (allTasks.isNotEmpty) {
+                        if (allTasks.isNotEmpty || _staticFilter.hasActiveFilters) {
                           setState(() {
                             _statusFilter = _HorizonStatusFilter.all;
+                            _staticFilter = _staticFilter.cleared();
                             _page = 0;
                           });
                         } else if (activeHorizon != null) {
@@ -710,8 +880,9 @@ class _TasksHorizonListViewState extends State<TasksHorizonListView> {
                         child: AsodyaButton(
                           label: 'Load More',
                           variant: AsodyaButtonVariant.secondary,
-                          onPressed: () =>
-                              ctrl.loadMore(workspaceId: widget.workspaceId),
+                          onPressed: () => ctrl.loadMore(
+                            workspaceId: widget.filterWorkspaceId,
+                          ),
                         ),
                       ),
                     ],

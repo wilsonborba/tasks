@@ -362,6 +362,47 @@ class TaskSummary {
   bool get isPublic => visibility == 'public';
   bool get isCompleted => status == TaskStatus.completed;
 
+  TaskSummary copyWithContainer({
+    String? workspaceId,
+    String? projectId,
+    bool clearProjectId = false,
+    String? listId,
+    bool clearListId = false,
+  }) {
+    return TaskSummary(
+      id: id,
+      workspaceId: workspaceId ?? this.workspaceId,
+      projectId: clearProjectId ? null : (projectId ?? this.projectId),
+      listId: clearListId ? null : (listId ?? this.listId),
+      parentTaskId: parentTaskId,
+      taskKey: taskKey,
+      title: title,
+      ownerAppId: ownerAppId,
+      createdViaAppId: createdViaAppId,
+      actor: actor,
+      taskKind: taskKind,
+      status: status,
+      workflowFlagId: workflowFlagId,
+      priority: priority,
+      isImportant: isImportant,
+      myDayDate: myDayDate,
+      horizon: horizon,
+      horizonKey: horizonKey,
+      startDate: startDate,
+      dueDate: dueDate,
+      nextDueAt: nextDueAt,
+      position: position,
+      visibility: visibility,
+      revision: revision,
+      hasBody: hasBody,
+      schemaName: schemaName,
+      schemaVersion: schemaVersion,
+      completedAt: completedAt,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+    );
+  }
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'workspace_id': workspaceId,
