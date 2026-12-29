@@ -1,35 +1,81 @@
 # Changelog
 
 
-## v1.5.1 - 2026-12-27
+## v1.5.6 - 2026-12-29
+
+
+### Bug Fixes
+
+- Require permanent release signing with v2+v3 and add INTERNET permission
+
+- Implement native URL launcher channel, Android browser queries, and URL-safe Fernet tokens
+
+- Reload subtasks immediately when moving selected task across workspaces
 
 
 ### Features
 
-- Add explicit Linux, macOS, iPhone, iPad, Android Phone, and Android Tablet cards on `/downloads`
-- Add in-app Check for Updates action and dialog for desktop macOS and Linux builds
-- Aggregate tasks across all accessible workspaces by default while preserving workspace switcher filtering
+- Persist login handoff and screen state, add full workspace/project/list CRUD, and show AI drafts refresh feedback
+
+- Add cross-platform task file attachments and sync selected task revision across schedule updates
+
+- Add bulk AI drafts allocation UX and reusable on-demand parent task picker (#24)
+
+
+## v1.5.4 - 2026-12-27
+
+
+## v1.5.3 - 2026-12-27
+
 
 ### Bug Fixes
 
-- Regenerate all native platform launcher icons (Android, iOS, macOS, Linux, and Web) from the locked Tasks L1 logo
-- Package macOS universal (`arm64` + `x86_64`) builds with deep ad-hoc signing and HFS+ UDZO `.dmg` output for macOS Monterey 12+ compatibility
+- Bundle Ubuntu Sans via asodya_ui v0.6.1, add Safari crisp-zoom DPR guard, and enforce Monterey 12.0 compat
+
+
+## v1.5.2 - 2026-12-27
+
+
+### Bug Fixes
+
+- Wire flutter_secure_storage and native session headers for installed sign-in
+
+
+### Chores
+
+- Back-merge asodya_ui lockfile update into development
+
+
+## v1.5.1 - 2026-12-27
+
+
+### Bug Fixes
+
+- Monterey DMG, 6 device cards, desktop updater, cross-workspace tasks, L1 icons (v1.5.1)
+
+
+### Chores
+
+- Synchronize development with v1.5.0
+
+- Publish tasks v1.5.1
+
+- Synchronize development with v1.5.1
+
+- Refresh asodya_ui v0.6.0 lockfile revision
 
 
 ## v1.5.0 - 2026-12-27
 
 
+### Chores
+
+- Publish tasks v1.5.0
+
+
 ### Features
 
-- Upgrade `asodya_ui` to v0.6.0 with unified mobile, tablet, and desktop chrome matrix
-- Add EN, PT, and TH language selection and localized copy across public and workspace views
-- Add deep-link routing for `/tasks/<task_id>`, `/drafts/<draft_id>`, and `/workspace?task=<task_id>`
-- Enter workspace automatically on `/` when a valid session is active
-
-### Bug Fixes
-
-- Preserve `/sync?auth_exchange_token=...` and deep links across Flutter Web startup via `Uri.base` and `onGenerateRoute`
-- Replace technical storage jargon on `/downloads` with plain user-facing copy
+- Adopt asodya_ui v0.6.0, EN/PT/TH i18n, /sync preserve, and deep links
 
 
 ## v1.4.2 - 2026-12-27
@@ -37,8 +83,7 @@
 
 ### Bug Fixes
 
-- Replace opaque JPG hero scene assets with transparent RGBA WebP assets (`AS3.ASSETS.ALPHA.01`)
-- Add configurable Apple runner selection defaulting to `macos-15-intel` in `.github/workflows/apple-release.yml`
+- Use transparent WebP scenes and configurable macOS runner for v1.4.2
 
 
 ## v1.4.1 - 2026-12-27
@@ -46,19 +91,34 @@
 
 ### Bug Fixes
 
-- Rename iOS manual release artifact in Apple CI workflow to `tasks-ios-universal-manual.ipa`
+- Rename iOS manual IPA asset to tasks-ios-universal-manual.ipa
+
+
+### Chores
+
+- Bump version to v1.4.1
 
 
 ## v1.4.0 - 2026-12-27
 
 
+### Bug Fixes
+
+- Add canonical web/install.sh and adopt asodya_ui v0.5.0
+
+
+### Chores
+
+- Back-merge v1.3.0 into development
+
+- Back-merge v1.3.0 into feature/main
+
+- Bump version to v1.4.0
+
+
 ### Features
 
-- Apply AS3.LAWS.v1 editorial restraint across Tasks workspace, sheets, and downloads
-- Replace Tasks hero with Task-native kinetic flow and theme-paired scenes
-- Adopt asodya_ui v0.5.0 with L1 Extruded Asodya Cube web icons and chrome controls
-- Add canonical web/install.sh Linux one-line installer (AS3.LINUX.INSTALL.01)
-- Add GitHub Actions macOS-15 Apple release workflow (.github/workflows/apple-release.yml)
+- Apply AS3.LAWS.v1 kinetic hero, L1 icons, and apple CI
 
 
 ## v1.3.0 - 2026-12-27
@@ -75,6 +135,8 @@
 
 - Back-merge v1.2.0 into feature/main
 
+- Prepare v1.3.0
+
 
 ## v1.2.0 - 2026-12-27
 
@@ -84,6 +146,12 @@
 - Synchronize development with v1.1.0
 
 - Synchronize feature line with v1.1.0
+
+- Prepare v1.2.0
+
+- Promote feature/main to development for v1.2.0
+
+- Release v1.2.0
 
 
 ### Features
