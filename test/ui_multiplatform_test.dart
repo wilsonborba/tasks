@@ -19,6 +19,7 @@ import 'package:tasks/domain/models/schedule_models.dart';
 import 'package:tasks/domain/models/task_models.dart';
 import 'package:tasks/domain/models/workspace_models.dart';
 import 'package:tasks/domain/repositories/tasks_repository.dart';
+import 'package:tasks/presentation/frontend/components/parent_task_picker_sheet.dart';
 import 'package:tasks/presentation/frontend/widgets/onboarding/tasks_native_onboarding_view.dart';
 import 'package:tasks/presentation/frontend/widgets/public/tasks_downloads_view.dart';
 import 'package:tasks/presentation/frontend/widgets/public/tasks_home_view.dart';
@@ -3236,14 +3237,9 @@ void main() {
         await tester.ensureVisible(
           find.byKey(TaskDetailInspector.parentTaskDropdownKey),
         );
-        await tester.tap(
-          find.descendant(
-            of: find.byKey(TaskDetailInspector.parentTaskDropdownKey),
-            matching: find.byType(DropdownButtonFormField<String?>),
-          ),
-        );
+        await tester.tap(find.byKey(TaskDetailInspector.parentTaskDropdownKey));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('None (top-level task)').last);
+        await tester.tap(find.byKey(ParentTaskPickerSheet.clearParentOptionKey));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.byKey(TaskDetailInspector.saveButtonKey));
         await tester.tap(find.byKey(TaskDetailInspector.saveButtonKey));
@@ -3709,6 +3705,212 @@ void main() {
         expect(File(webIcon).existsSync(), isTrue);
       }
     });
+
+    testWidgets(
+      'TASKS.DRAFTS.V3.01 supports sticky bulk allocation, 1-click semantic chips (1A+4B), and inline 1-level subtasks',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(1440, 960));
+        final _StubWorkspacesRepo wsRepo = _StubWorkspacesRepo();
+        final _StubTasksRepo tasksRepo = _StubTasksRepo();
+        final _StubPlanningRepo planRepo = _StubPlanningRepo();
+        final _StubDraftsRepo draftsRepo = _StubDraftsRepo();
+        draftsRepo.items = const <DraftTaskItem>[
+          DraftTaskItem(
+            title: 'Pay monthly bills',
+            suggestedDueDate: '2026-12-30',
+            subtasks: <DraftSubtaskItem>[
+              DraftSubtaskItem(title: 'Pay rent'),
+              DraftSubtaskItem(title: 'Pay internet'),
+            ],
+            linkCandidates: <DraftLinkCandidate>[
+              DraftLinkCandidate(
+                entityType: 'list',
+                entityId: 'list-1',
+                label: 'Inbox',
+                score: 0.66,
+                workspaceId: 'ws-personal',
+              ),
+              DraftLinkCandidate(
+                entityType: 'parent_task',
+                entityId: 't-1',
+                label: 'Existing anchor task',
+                score: 0.68,
+                workspaceId: 'ws-personal',
+              ),
+            ],
+          ),
+          DraftTaskItem(
+            title: 'Finish AWS study module 4',
+            targetWorkspaceId: 'ws-personal',
+            targetProjectId: 'proj-1',
+            linkConfidence: 0.85,
+            linkReason: 'Auto-matched project',
+          ),
+        ];
+
+        final TasksAppContainer container = _buildContainer(
+          workspacesRepo: wsRepo,
+          tasksRepo: tasksRepo,
+          planningRepo: planRepo,
+          draftsRepo: draftsRepo,
+        );
+        addTearDown(container.dispose);
+
+        await container.workspacesController.loadWorkspaces();
+        await container.planningController.loadAll();
+        await container.draftsController.loadDrafts();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AsodyaTheme.dark(),
+            home: Scaffold(
+              body: AiDraftsView(
+                workspaceId: 'ws-personal',
+                draftsController: container.draftsController,
+                workspacesController: container.workspacesController,
+                planningController: container.planningController,
+                tasksController: container.tasksController,
+                onDraftApplied: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open v3 draft.
+        await tester.tap(find.text('Draft from note note-88'));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(AiDraftsView.bulkAllocationBarKey), findsOneWidget);
+        expect(find.text('Apply 2 tasks (2 subtasks)'), findsOneWidget);
+        expect(find.text('Pay rent'), findsOneWidget);
+        expect(find.text('Pay internet'), findsOneWidget);
+        expect(find.text('+ List: Inbox 66%'), findsOneWidget);
+        expect(find.text('Under "Existing anchor task"? 68%'), findsOneWidget);
+
+        // Option 1A: 1-click semantic candidate chip attaches target list.
+        await tester.ensureVisible(find.text('+ List: Inbox 66%'));
+        await tester.tap(find.text('+ List: Inbox 66%'));
+        await tester.pumpAndSettle();
+        expect(
+          container.draftsController.selectedDraft!.items[0].targetListId,
+          'list-1',
+        );
+
+        // Option 4B: Parent suggestion is manual only until tapped.
+        expect(
+          container.draftsController.selectedDraft!.items[0].targetParentTaskId,
+          isNull,
+        );
+        await tester.ensureVisible(
+          find.text('Under "Existing anchor task"? 68%'),
+        );
+        await tester.tap(find.text('Under "Existing anchor task"? 68%'));
+        await tester.pumpAndSettle();
+        expect(
+          container.draftsController.selectedDraft!.items[0].targetParentTaskId,
+          't-1',
+        );
+
+        // Bulk allocation bar sets priority across all selected items at once.
+        await tester.ensureVisible(
+          find.byKey(AiDraftsView.bulkPriorityButtonKey),
+        );
+        await tester.tap(find.byKey(AiDraftsView.bulkPriorityButtonKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('P1'));
+        await tester.pumpAndSettle();
+        expect(
+          container.draftsController.selectedDraft!.items[0].priority,
+          1,
+        );
+        expect(
+          container.draftsController.selectedDraft!.items[1].priority,
+          1,
+        );
+      },
+    );
+
+    testWidgets(
+      'TASKS.PARENT_PICKER.01 paginates, filters, excludes cycles, and renders full-screen on mobile',
+      (WidgetTester tester) async {
+        _setViewport(tester, const Size(390, 844));
+        final _StubWorkspacesRepo wsRepo = _StubWorkspacesRepo();
+        final _StubTasksRepo tasksRepo = _StubTasksRepo();
+        tasksRepo.tasks
+          ..clear()
+          ..addAll(<TaskSummary>[
+            _task('t-self', title: 'Self task'),
+            _task(
+              't-child',
+              title: 'Child of self',
+              parentTaskId: 't-self',
+            ),
+            for (int i = 1; i <= 30; i++)
+              _task(
+                't-p-$i',
+                title: i == 28 ? 'Pay electric bill' : 'Backlog item $i',
+              ),
+          ]);
+        final TasksAppContainer container = _buildContainer(
+          workspacesRepo: wsRepo,
+          tasksRepo: tasksRepo,
+        );
+        addTearDown(container.dispose);
+
+        await container.workspacesController.loadWorkspaces();
+        await container.tasksController.loadSmartView(SmartView.all);
+
+        ParentTaskPickerResult? outcome;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AsodyaTheme.dark(),
+            home: Builder(
+              builder: (BuildContext ctx) => Scaffold(
+                body: Center(
+                  child: AsodyaButton(
+                    label: 'Open Picker',
+                    onPressed: () async {
+                      outcome = await showParentTaskPicker(
+                        ctx,
+                        tasksController: container.tasksController,
+                        workspacesController: container.workspacesController,
+                        excludeTaskId: 't-self',
+                        pageSize: 10,
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open Picker'));
+        await tester.pumpAndSettle();
+
+        // Full-screen Dialog rendered on mobile width (390px).
+        expect(find.byType(Dialog), findsOneWidget);
+        expect(find.byKey(ParentTaskPickerSheet.sheetKey), findsOneWidget);
+        // Self and child excluded from results.
+        expect(find.text('Self task'), findsNothing);
+        expect(find.text('Child of self'), findsNothing);
+
+        // Search narrows results across all pages.
+        await tester.enterText(
+          find.byKey(ParentTaskPickerSheet.searchFieldKey),
+          'electric',
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(find.text('Pay electric bill'), findsOneWidget);
+
+        await tester.tap(find.text('Pay electric bill'));
+        await tester.pumpAndSettle();
+        expect(outcome?.selection?.taskId, 't-p-28');
+      },
+    );
   });
 }
 
