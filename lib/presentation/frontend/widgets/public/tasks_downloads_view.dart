@@ -44,6 +44,8 @@ class TasksDownloadsView extends StatefulWidget {
       ValueKey<String>('tasks_downloads_refresh');
   static const Key sourceCommandKey =
       ValueKey<String>('tasks_downloads_source_command');
+  static const Key cliCommandKey =
+      ValueKey<String>('tasks_downloads_cli_command');
   static const Key iosGuideButtonKey =
       ValueKey<String>('tasks_downloads_ios_guide');
   static const Key ipadGuideButtonKey =
@@ -204,6 +206,68 @@ class _TasksDownloadsViewState extends State<TasksDownloadsView> {
                 },
               ),
             const SizedBox(height: AsodyaSpacing.xxl),
+            AsodyaCard(
+              key: TasksDownloadsView.cliCommandKey,
+              maxWidth: double.infinity,
+              padding: const EdgeInsets.all(AsodyaSpacing.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Tasks CLI (tks)',
+                    style: textTheme.titleMedium?.copyWith(
+                      color: tokens.inkPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: AsodyaSpacing.xs),
+                  Text(
+                    'Command-line client for Linux and macOS with auth.asodya.com sign-in, OS secure storage, and JSON output for terminal and AI agent workflows.',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                  const SizedBox(height: AsodyaSpacing.md),
+                  CommandCopyBox(
+                    label: 'Linux and macOS CLI install',
+                    value: widget.settings.cliInstallCommand,
+                    copyMessage: 'CLI install command copied.',
+                  ),
+                  const SizedBox(height: AsodyaSpacing.md),
+                  Wrap(
+                    spacing: AsodyaSpacing.sm,
+                    runSpacing: AsodyaSpacing.sm,
+                    children: <Widget>[
+                      AsodyaButton(
+                        label: 'CLI Releases',
+                        size: AsodyaButtonSize.small,
+                        variant: AsodyaButtonVariant.secondary,
+                        trailing: const AsodyaIcon(
+                          AsodyaIcons.externalLink,
+                          size: 13,
+                        ),
+                        onPressed: () => widget.onOpenUri(
+                          widget.settings.githubCliReleasesPageUri,
+                        ),
+                      ),
+                      AsodyaButton(
+                        label: 'CLI Repository',
+                        size: AsodyaButtonSize.small,
+                        variant: AsodyaButtonVariant.ghost,
+                        trailing: const AsodyaIcon(
+                          AsodyaIcons.externalLink,
+                          size: 13,
+                        ),
+                        onPressed: () => widget.onOpenUri(
+                          widget.settings.githubCliRepoPageUri,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AsodyaSpacing.lg),
             // Annotations-parity Build from Source + Updates sections.
             LayoutBuilder(
               builder: (BuildContext context, BoxConstraints box) {
