@@ -1,6 +1,23 @@
 # Changelog
 
 
+## v1.5.8 - 2026-12-30
+
+
+### Chores
+
+- Back-merge main v1.5.7 into development
+
+- Back-merge development v1.5.7 into feature/main
+
+- Promote feature/main to development for v1.5.8
+
+
+### Features
+
+- Add Tasks CLI (tks) installer cli.sh and downloads card (#26)
+
+
 ## v1.5.7 - 2026-12-29
 
 
@@ -9,6 +26,10 @@
 - Merge feature/25-static-filters-sync-and-kanban-paging into feature/main
 
 - Promote feature/main to development for v1.5.7
+
+- Prepare tasks v1.5.7+15 (#25)
+
+- Release tasks v1.5.7+15 (#25)
 
 
 ### Features
