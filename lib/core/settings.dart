@@ -185,10 +185,18 @@ class AppSettings {
   Uri get githubRepoPageUri => Uri.parse(
         'https://github.com/$githubOwner/$githubRepo',
       );
+  Uri get githubCliReleasesPageUri => Uri.parse(
+        'https://github.com/$githubOwner/tasks_cli/releases',
+      );
+  Uri get githubCliRepoPageUri => Uri.parse(
+        'https://github.com/$githubOwner/tasks_cli',
+      );
   String get cloneCommand =>
       'git clone https://github.com/$githubOwner/$githubRepo.git';
   String get linuxInstallCommand =>
       'curl -fsSL $_normalizedTasksUrl/install.sh | bash';
+  String get cliInstallCommand =>
+      'curl -fsSL $_normalizedTasksUrl/cli.sh | bash';
 
   static String _trimTrailingSlash(String raw) {
     String result = raw.trim();
